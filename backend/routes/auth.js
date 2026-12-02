@@ -1,0 +1,257 @@
+// Auth routes: signup + login. Issues JWTs signed with { id, role }.
+const express = require("express");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const prisma = require("../prisma/client");
+const { JWT_SECRET, requireAuth } = require("../middleware/auth");
+const { sendOtpEmail } = require("../utils/mailer");
+
+const router = express.Router();
+
+const VALID_ROLES = ["ADMIN", "SUPERVISOR", "MEMBER"];
+
+function generateOtp() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+// Create a signed token that lasts 7 days.
+function signToken(user) {
+  return jwt.sign({ id: user.id, role: user.role }, JWT_SECRET, { expiresIn: "7d" });
+}
+
+// Strip the password before sending a user back to the client.
+function safeUser(user) {
+  const { password, ...rest } = user;
+  return rest;
+}
+
+// POST /api/auth/send-otp
+router.post("/send-otp", async (req, res) => {
+  try {
+    const { email, purpose = "SIGNUP" } = req.body;
+    if (!email) {
+      return res.status(400).json({ error: "email is required" });
+    }
+
+    if (purpose === "SIGNUP") {
+      const existing = await prisma.user.findUnique({ where: { email } });
+      if (existing) {
+        return res.status(409).json({ error: "Email already in use" });
+      }
+    }
+
+    const code = generateOtp();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    await prisma.otpCode.deleteMany({ where: { email, purpose } });
+    await prisma.otpCode.create({ data: { email, code, purpose, expiresAt } });
+    await sendOtpEmail(email, code, purpose);
+
+    return res.json({ message: "OTP sent to email" });
+  } catch (err) {
+    console.error("send-otp error:", err);
+    return res.status(500).json({ error: "Failed to send OTP" });
+  }
+});
+
+// POST /api/auth/signup
+router.post("/signup", async (req, res) => {
+  try {
+    const { name, email, password, role, otp } = req.body;
+
+    if (!name || !email || !password || !otp) {
+      return res.status(400).json({ error: "name, email, password and otp are required" });
+    }
+
+    const otpRecord = await prisma.otpCode.findFirst({
+      where: { email, code: String(otp), purpose: "SIGNUP" },
+    });
+    if (!otpRecord || otpRecord.expiresAt < new Date()) {
+      return res.status(400).json({ error: "Invalid or expired OTP" });
+    }
+
+    // Default to MEMBER; only accept a valid role if one was provided.
+    const finalRole = role && VALID_ROLES.includes(role) ? role : "MEMBER";
+
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      return res.status(409).json({ error: "Email already in use" });
+    }
+
+    const hashed = await bcrypt.hash(password, 10);
+    const user = await prisma.user.create({
+      data: { name, email, password: hashed, role: finalRole, isVerified: true },
+    });
+
+    await prisma.otpCode.deleteMany({ where: { email, purpose: "SIGNUP" } });
+
+    const token = signToken(user);
+    return res.status(201).json({ token, user: safeUser(user) });
+  } catch (err) {
+    console.error("signup error:", err);
+    return res.status(500).json({ error: "Something went wrong during signup" });
+  }
+});
+
+// POST /api/auth/forgot-password
+router.post("/forgot-password", async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email) {
+      return res.status(400).json({ error: "email is required" });
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      return res.status(404).json({ error: "No account found with that email" });
+    }
+
+    const code = generateOtp();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    await prisma.otpCode.deleteMany({ where: { email, purpose: "RESET_PASSWORD" } });
+    await prisma.otpCode.create({
+      data: { email, code, purpose: "RESET_PASSWORD", expiresAt },
+    });
+    await sendOtpEmail(email, code, "RESET_PASSWORD");
+
+    return res.json({ message: "Password reset OTP sent to email" });
+  } catch (err) {
+    console.error("forgot-password error:", err);
+    return res.status(500).json({ error: "Failed to send reset OTP" });
+  }
+});
+
+// POST /api/auth/reset-password
+router.post("/reset-password", async (req, res) => {
+  try {
+    const { email, otp, newPassword } = req.body;
+    if (!email || !otp || !newPassword) {
+      return res.status(400).json({ error: "email, otp and newPassword are required" });
+    }
+
+    const otpRecord = await prisma.otpCode.findFirst({
+      where: { email, code: String(otp), purpose: "RESET_PASSWORD" },
+    });
+    if (!otpRecord || otpRecord.expiresAt < new Date()) {
+      return res.status(400).json({ error: "Invalid or expired OTP" });
+    }
+
+    const hashed = await bcrypt.hash(newPassword, 10);
+    await prisma.user.update({
+      where: { email },
+      data: { password: hashed },
+    });
+    await prisma.otpCode.deleteMany({ where: { email, purpose: "RESET_PASSWORD" } });
+
+    return res.json({ message: "Password reset successful" });
+  } catch (err) {
+    console.error("reset-password error:", err);
+    return res.status(500).json({ error: "Failed to reset password" });
+  }
+});
+
+// POST /api/auth/login (supports optional 2FA email OTP)
+router.post("/login", async (req, res) => {
+  try {
+    const { email, password, otp } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ error: "email and password are required" });
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      return res.status(401).json({ error: "Invalid credentials" });
+    }
+
+    const ok = await bcrypt.compare(password, user.password);
+    if (!ok) {
+      return res.status(401).json({ error: "Invalid credentials" });
+    }
+
+    if (user.twoFactorEnabled) {
+      if (!otp) {
+        const code = generateOtp();
+        const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+        await prisma.otpCode.deleteMany({ where: { email, purpose: "LOGIN_2FA" } });
+        await prisma.otpCode.create({ data: { email, code, purpose: "LOGIN_2FA", expiresAt } });
+        await sendOtpEmail(email, code, "LOGIN_2FA");
+        return res.json({ requires2FA: true, email: user.email });
+      }
+
+      const otpRecord = await prisma.otpCode.findFirst({
+        where: { email, code: String(otp), purpose: "LOGIN_2FA" },
+      });
+      if (!otpRecord || otpRecord.expiresAt < new Date()) {
+        return res.status(400).json({ error: "Invalid or expired 2FA code" });
+      }
+      await prisma.otpCode.deleteMany({ where: { email, purpose: "LOGIN_2FA" } });
+    }
+
+    const token = signToken(user);
+    return res.json({ token, user: safeUser(user) });
+  } catch (err) {
+    console.error("login error:", err);
+    return res.status(500).json({ error: "Something went wrong during login" });
+  }
+});
+
+// PATCH /api/auth/2fa -> toggle 2FA for logged-in user
+router.patch("/2fa", requireAuth, async (req, res) => {
+  try {
+    const { enabled } = req.body;
+    const updated = await prisma.user.update({
+      where: { id: req.user.id },
+      data: { twoFactorEnabled: Boolean(enabled) },
+    });
+    return res.json({ user: safeUser(updated) });
+  } catch (err) {
+    console.error("2fa toggle error:", err);
+    return res.status(500).json({ error: "Failed to update 2FA setting" });
+  }
+});
+
+// POST /api/auth/google -> verify Google ID token & sign in/up
+router.post("/google", async (req, res) => {
+  try {
+    const { credential } = req.body;
+    if (!credential) {
+      return res.status(400).json({ error: "Google credential token is required" });
+    }
+
+    const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+    if (!resp.ok) {
+      return res.status(401).json({ error: "Invalid Google token" });
+    }
+    const payload = await resp.json();
+    if (process.env.GOOGLE_CLIENT_ID && payload.aud !== process.env.GOOGLE_CLIENT_ID) {
+      return res.status(401).json({ error: "Google token audience mismatch" });
+    }
+    if (!payload.email || payload.email_verified !== "true") {
+      return res.status(401).json({ error: "Google account email not verified" });
+    }
+
+    let user = await prisma.user.findUnique({ where: { email: payload.email } });
+    if (!user) {
+      const randomPass = await bcrypt.hash(Math.random().toString(36) + Date.now(), 10);
+      user = await prisma.user.create({
+        data: {
+          name: payload.name || payload.email.split("@")[0],
+          email: payload.email,
+          password: randomPass,
+          role: "MEMBER",
+          isVerified: true,
+        },
+      });
+    }
+
+    const token = signToken(user);
+    return res.json({ token, user: safeUser(user) });
+  } catch (err) {
+    console.error("google auth error:", err);
+    return res.status(500).json({ error: "Google authentication failed" });
+  }
+});
+
+module.exports = router;

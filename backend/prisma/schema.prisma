@@ -1,0 +1,255 @@
+// TasqOn — Prisma schema (Milestone 1 MVP scope only)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums ----------
+enum Role {
+  ADMIN
+  SUPERVISOR
+  MEMBER
+}
+
+enum TeamRole {
+  SUPERVISOR
+  MEMBER
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum EvidenceType {
+  SCREENSHOT
+  DOCUMENT
+  COMMIT_LINK
+  VIDEO
+}
+
+enum EvidenceStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AnomalyType {
+  NO_EVIDENCE
+  SPEED_ANOMALY
+  DUPLICATE_UPLOAD
+  IDLE_MEMBER
+}
+
+enum SprintStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+}
+
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+// ---------- Models ----------
+model User {
+  id               Int      @id @default(autoincrement())
+  name             String
+  email            String   @unique
+  password         String
+  role             Role     @default(MEMBER)
+  isVerified       Boolean  @default(false)
+  twoFactorEnabled Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  teamMemberships TeamMember[]
+  assignedTasks   Task[]         @relation("AssignedTasks")
+  timeLogs        TimeLog[]
+  uploadedFiles   EvidenceFile[]
+  skills          UserSkill[]
+}
+
+model OtpCode {
+  id        Int      @id @default(autoincrement())
+  email     String
+  code      String
+  purpose   String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Team {
+  id          Int      @id @default(autoincrement())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+
+  members  TeamMember[]
+  projects Project[]
+}
+
+model TeamMember {
+  id         Int      @id @default(autoincrement())
+  teamId     Int
+  userId     Int
+  roleInTeam TeamRole @default(MEMBER)
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+}
+
+model Project {
+  id          Int      @id @default(autoincrement())
+  name        String
+  description String?
+  teamId      Int
+  createdAt   DateTime @default(now())
+
+  team    Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  tasks   Task[]
+  sprints Sprint[]
+}
+
+model Sprint {
+  id        Int          @id @default(autoincrement())
+  name      String
+  goal      String?
+  projectId Int
+  status    SprintStatus @default(PLANNED)
+  startDate DateTime
+  endDate   DateTime
+  createdAt DateTime     @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks   Task[]
+}
+
+model Task {
+  id           Int        @id @default(autoincrement())
+  title        String
+  description  String?
+  status       TaskStatus @default(TODO)
+  priority     Priority   @default(MEDIUM)
+  storyPoints  Int        @default(1)
+  assignedToId Int?
+  projectId    Int
+  sprintId     Int?
+  dueDate      DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  assignedTo User?   @relation("AssignedTasks", fields: [assignedToId], references: [id])
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sprint     Sprint? @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+
+  timeLogs       TimeLog[]
+  evidence       EvidenceFile[]
+  anomalies      AnomalyLog[]
+  requiredSkills TaskSkill[]
+}
+
+model TimeLog {
+  id       Int      @id @default(autoincrement())
+  taskId   Int
+  userId   Int
+  hours    Float
+  note     String?
+  loggedAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model EvidenceFile {
+  id           Int            @id @default(autoincrement())
+  taskId       Int
+  uploadedById Int
+  filePath     String
+  fileHash     String?
+  fileType     EvidenceType   @default(SCREENSHOT)
+  status       EvidenceStatus @default(PENDING)
+  uploadedAt   DateTime       @default(now())
+
+  task       Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  uploadedBy User @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+}
+
+model AnomalyLog {
+  id         Int         @id @default(autoincrement())
+  taskId     Int
+  type       AnomalyType @default(NO_EVIDENCE)
+  severity   Severity    @default(MEDIUM)
+  message    String
+  detectedAt DateTime    @default(now())
+  resolved   Boolean     @default(false)
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+}
+
+// Lightweight, in-DB feed of task changes for the "Recent Activity" panel.
+// Kept deliberately simple: it snapshots the task title + actor so it survives
+// even if the task is later deleted. No FK relation, no Socket.io.
+model ActivityLog {
+  id        Int      @id @default(autoincrement())
+  taskId    Int?
+  projectId Int?
+  title     String
+  action    String
+  actorName String
+  createdAt DateTime @default(now())
+}
+
+model WorkloadSnapshot {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  openTasks   Int
+  hoursLogged Float
+  capturedAt  DateTime @default(now())
+}
+
+model Skill {
+  id    Int         @id @default(autoincrement())
+  name  String      @unique
+  users UserSkill[]
+  tasks TaskSkill[]
+}
+
+model UserSkill {
+  id      Int   @id @default(autoincrement())
+  userId  Int
+  skillId Int
+  level   Int   @default(1)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, skillId])
+}
+
+model TaskSkill {
+  id      Int @id @default(autoincrement())
+  taskId  Int
+  skillId Int
+
+  task  Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, skillId])
+}

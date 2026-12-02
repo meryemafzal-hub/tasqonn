@@ -1,0 +1,545 @@
+"use client";
+
+import { useEffect, useState, useRef } from "react";
+import { toast } from "sonner";
+import { motion } from "framer-motion";
+import {
+  Calendar,
+  User,
+  Flag,
+  FolderKanban,
+  Clock,
+  Paperclip,
+  Image as ImageIcon,
+  FileText,
+  Link as LinkIcon,
+  Video,
+  Loader2,
+  Check,
+  X,
+  Eye,
+  Plus,
+  AlertCircle,
+} from "lucide-react";
+
+import api, { errorInfo } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { STATUS_META, PRIORITY_META, EVIDENCE_STATUS_META } from "@/lib/ui";
+import AvatarInitials from "@/components/ui/avatar-initials";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import ErrorState from "@/components/ErrorState";
+import TaskDetailSkeleton from "@/components/skeletons/TaskDetailSkeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+const FILE_ICONS = {
+  SCREENSHOT: ImageIcon,
+  DOCUMENT: FileText,
+  COMMIT_LINK: LinkIcon,
+  VIDEO: Video,
+};
+
+function fmtDate(d) {
+  return new Date(d).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function SectionLabel({ children }) {
+  return (
+    <div className="mb-3 flex items-center gap-3">
+      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</span>
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+function FormError({ message }) {
+  if (!message) return null;
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+      {message}
+    </div>
+  );
+}
+
+function TaskSkillsEditor({ taskId, skills, canEdit, onSaved }) {
+  const [input, setInput] = useState((skills || []).map((s) => s.skill?.name).filter(Boolean).join(", "));
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setInput((skills || []).map((s) => s.skill?.name).filter(Boolean).join(", "));
+  }, [skills]);
+
+  async function saveSkills() {
+    setSaving(true);
+    try {
+      const skillNames = input.split(",").map((s) => s.trim()).filter(Boolean);
+      await api.post(`/skills/task/${taskId}`, { skillNames });
+      toast.success("Required skills updated");
+      onSaved?.();
+    } catch {
+      toast.error("Failed to save skills");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!canEdit) {
+    return skills?.length ? (
+      <span className="text-xs text-slate-300">{skills.map((s) => s.skill?.name).join(", ")}</span>
+    ) : (
+      <span className="text-xs text-muted-foreground">None</span>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Input
+        placeholder="React, Prisma"
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        className="h-8 text-xs"
+      />
+      <Button size="sm" variant="ghost" className="h-6 justify-start px-2 text-[11px]" disabled={saving} onClick={saveSkills}>
+        {saving ? "Saving…" : "Save skills"}
+      </Button>
+    </div>
+  );
+}
+
+export default function TaskDetailDialog({
+  task,
+  open,
+  onOpenChange,
+  currentUser,
+  isTeamSupervisor,
+  projectName,
+  onChanged,
+}) {
+  const [detail, setDetail] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  async function loadDetail() {
+    if (!task) return;
+    setError(null);
+    try {
+      const { data } = await api.get(`/tasks/${task.id}`);
+      setDetail(data);
+    } catch (err) {
+      setError(errorInfo(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (open && task) {
+      setIsLoading(true);
+      setDetail(null);
+      loadDetail();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, task?.id]);
+
+  function refresh() {
+    loadDetail();
+    onChanged?.();
+  }
+
+  if (!task) return null;
+
+  const isAssignee = detail?.assignedTo?.id === currentUser?.id;
+  const canLog = isAssignee || isTeamSupervisor;
+  const unresolvedAnomalies = detail?.anomalies?.filter((a) => !a.resolved) || [];
+  const totalHours = (detail?.timeLogs || []).reduce((s, l) => s + l.hours, 0);
+  const status = detail && STATUS_META[detail.status];
+  const priority = detail && PRIORITY_META[detail.priority];
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[86vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <div className="flex items-center gap-2.5">
+            {status && (
+              <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium", status.tint)}>
+                <span className={cn("h-1.5 w-1.5 rounded-full", status.dot)} />
+                {status.label}
+              </span>
+            )}
+          </div>
+          <DialogTitle className="text-xl leading-tight">{task.title}</DialogTitle>
+          <DialogDescription className="font-mono text-xs">Task #{task.id}</DialogDescription>
+        </DialogHeader>
+
+        {isLoading ? (
+          <TaskDetailSkeleton />
+        ) : error ? (
+          <div>
+            <ErrorState
+              title={error.status === 404 ? "Task not found" : "Couldn't load this task"}
+              description={error.status === 404 ? "This task may have been deleted." : error.message}
+              onRetry={error.status === 404 ? undefined : loadDetail}
+            />
+            <div className="text-center">
+              <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
+            </div>
+          </div>
+        ) : detail ? (
+          <div className="grid gap-6 md:grid-cols-3">
+            {/* Left column */}
+            <div className="grid min-w-0 gap-6 md:col-span-2">
+              <section>
+                <SectionLabel>Description</SectionLabel>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {detail.description || "No description provided."}
+                </p>
+              </section>
+
+              {/* Anomalies — only shown when there are unresolved ones. */}
+              {unresolvedAnomalies.length > 0 && (
+                <AnomaliesSection anomalies={unresolvedAnomalies} isTeamSupervisor={isTeamSupervisor} onResolve={refresh} />
+              )}
+
+              <EvidenceSection
+                taskId={detail.id}
+                evidence={detail.evidence}
+                isAssignee={isAssignee}
+                isTeamSupervisor={isTeamSupervisor}
+                onChanged={refresh}
+              />
+
+              <TimeLogsSection taskId={detail.id} logs={detail.timeLogs} totalHours={totalHours} canLog={canLog} onChanged={refresh} />
+            </div>
+
+            {/* Meta sidebar */}
+            <aside className="grid h-fit gap-4 rounded-xl border border-border/60 bg-foreground/[0.02] p-4 text-sm">
+              <MetaRow icon={User} label="Assignee">
+                <div className="flex flex-col gap-2">
+                  {detail.assignedTo ? (
+                    <span className="flex items-center gap-2">
+                      <AvatarInitials name={detail.assignedTo.name} className="h-5 w-5 text-[9px]" />
+                      {detail.assignedTo.name}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">Unassigned</span>
+                  )}
+                  {isTeamSupervisor && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={async () => {
+                        try {
+                          const { data } = await api.post(`/skills/auto-assign/${detail.id}`);
+                          toast.success(`Auto-assigned to ${data.matchedUser.name}`);
+                          refresh();
+                        } catch (err) {
+                          toast.error(err?.response?.data?.error || "Auto-assign failed");
+                        }
+                      }}
+                    >
+                      Auto-assign by skill
+                    </Button>
+                  )}
+                </div>
+              </MetaRow>
+              <MetaRow icon={Flag} label="Priority">
+                {priority && (
+                  <span className={cn("inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs", priority.tint)}>
+                    <span className={cn("h-1.5 w-1.5 rounded-full", priority.dot)} />
+                    {priority.label}
+                  </span>
+                )}
+              </MetaRow>
+              <MetaRow icon={Calendar} label="Due date">
+                {detail.dueDate ? new Date(detail.dueDate).toLocaleDateString() : "—"}
+              </MetaRow>
+              <MetaRow icon={FolderKanban} label="Project">{projectName || "—"}</MetaRow>
+              <MetaRow icon={Flag} label="Required Skills">
+                <TaskSkillsEditor
+                  taskId={detail.id}
+                  skills={detail.requiredSkills || []}
+                  canEdit={isTeamSupervisor}
+                  onSaved={refresh}
+                />
+              </MetaRow>
+            </aside>
+          </div>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MetaRow({ icon: Icon, label, children }) {
+  return (
+    <div>
+      <p className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+        <Icon className="h-3 w-3" />
+        {label}
+      </p>
+      <div className="text-sm">{children}</div>
+    </div>
+  );
+}
+
+// ---------- Anomalies ----------
+function AnomaliesSection({ anomalies, isTeamSupervisor, onResolve }) {
+  const [resolvingId, setResolvingId] = useState(null);
+
+  async function handleResolve(id) {
+    setResolvingId(id);
+    try {
+      await api.patch(`/anomalies/${id}/resolve`);
+      toast.success("Anomaly resolved.");
+      onResolve();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Couldn't resolve anomaly.");
+    } finally {
+      setResolvingId(null);
+    }
+  }
+
+  return (
+    <section>
+      <SectionLabel>Anomalies · {anomalies.length}</SectionLabel>
+      <div className="flex flex-col gap-2">
+        {anomalies.map((a) => (
+          <div key={a.id} className="flex items-start justify-between gap-3 rounded-xl border border-danger/20 bg-danger/[0.06] p-3">
+            <div className="flex items-start gap-2.5">
+              <motion.span
+                animate={{ scale: [1, 1.3, 1], opacity: [1, 0.6, 1] }}
+                transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-danger"
+              />
+              <div>
+                <p className="text-sm font-medium">{a.message}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{a.type} · {a.severity} · {fmtDate(a.detectedAt)}</p>
+              </div>
+            </div>
+            {isTeamSupervisor && (
+              <Button size="sm" variant="secondary" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id)}>
+                {resolvingId === a.id && <Loader2 className="h-3 w-3 animate-spin" />}
+                Resolve
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ---------- Evidence ----------
+function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onChanged }) {
+  const fileRef = useRef(null);
+  const [fileType, setFileType] = useState("SCREENSHOT");
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [actioningId, setActioningId] = useState(null);
+  const [viewingId, setViewingId] = useState(null);
+
+  async function handleUpload(e) {
+    e.preventDefault();
+    const file = fileRef.current?.files?.[0];
+    if (!file) {
+      setUploadError("Choose a file to upload.");
+      return;
+    }
+    setUploading(true);
+    setUploadError("");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("taskId", String(taskId));
+      form.append("fileType", fileType);
+      await api.post("/evidence", form);
+      toast.success("Evidence uploaded.");
+      if (fileRef.current) fileRef.current.value = "";
+      onChanged();
+    } catch (err) {
+      setUploadError(err?.response?.data?.error || "Upload failed. Please try again.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleReview(id, action) {
+    setActioningId(id);
+    try {
+      await api.patch(`/evidence/${id}/${action}`);
+      toast.success(action === "approve" ? "Evidence approved." : "Evidence rejected.");
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Action failed.");
+    } finally {
+      setActioningId(null);
+    }
+  }
+
+  async function handleView(id) {
+    setViewingId(id);
+    try {
+      const res = await api.get(`/evidence/${id}/file`, { responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      window.open(url, "_blank");
+    } catch {
+      toast.error("Couldn't open file.");
+    } finally {
+      setViewingId(null);
+    }
+  }
+
+  return (
+    <section>
+      <SectionLabel>Evidence · {evidence.length}</SectionLabel>
+
+      {evidence.length === 0 ? (
+        <p className="mb-3 text-sm text-muted-foreground">No evidence uploaded yet.</p>
+      ) : (
+        <ul className="mb-3 flex flex-col gap-2">
+          {evidence.map((ev) => {
+            const Icon = FILE_ICONS[ev.fileType] || FileText;
+            return (
+              <li key={ev.id} className="flex items-center justify-between gap-2 rounded-xl border border-border bg-foreground/[0.01] p-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-foreground/5 text-muted-foreground"><Icon className="h-4 w-4" /></span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{ev.uploadedBy.name}</p>
+                    <p className="text-[11px] text-muted-foreground">{fmtDate(ev.uploadedAt)}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium", EVIDENCE_STATUS_META[ev.status])}>{ev.status}</span>
+                  <Button size="icon-sm" variant="ghost" aria-label="View evidence" disabled={viewingId === ev.id} onClick={() => handleView(ev.id)}>
+                    {viewingId === ev.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
+                  </Button>
+                  {isTeamSupervisor && ev.status === "PENDING" && (
+                    <>
+                      <Button size="icon-sm" variant="ghost" aria-label="Approve evidence" className="text-emerald-400 hover:bg-emerald-500/10" disabled={actioningId === ev.id} onClick={() => handleReview(ev.id, "approve")}>
+                        <Check className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button size="icon-sm" variant="ghost" aria-label="Reject evidence" className="text-rose-400 hover:bg-rose-500/10" disabled={actioningId === ev.id} onClick={() => handleReview(ev.id, "reject")}>
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {isAssignee ? (
+        <form onSubmit={handleUpload} className="grid gap-2 rounded-xl border border-border/60 bg-foreground/[0.02] p-3">
+          <FormError message={uploadError} />
+          <Input ref={fileRef} type="file" className="text-xs" />
+          <div className="flex items-center gap-2">
+            <Select value={fileType} onValueChange={setFileType}>
+              <SelectTrigger size="sm" className="flex-1 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="SCREENSHOT">Screenshot</SelectItem>
+                <SelectItem value="DOCUMENT">Document</SelectItem>
+                <SelectItem value="COMMIT_LINK">Commit link</SelectItem>
+                <SelectItem value="VIDEO">Video</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button type="submit" size="sm" disabled={uploading}>
+              {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+              {uploading ? "Uploading…" : "Upload"}
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <p className="text-xs text-muted-foreground">Only the assignee can upload evidence.</p>
+      )}
+    </section>
+  );
+}
+
+// ---------- Time Logs ----------
+function TimeLogsSection({ taskId, logs, totalHours, canLog, onChanged }) {
+  const [hours, setHours] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const h = Number(hours);
+    if (!h || h <= 0) {
+      setFormError("Enter a positive number of hours.");
+      return;
+    }
+    setSaving(true);
+    setFormError("");
+    try {
+      await api.post("/timelogs", { taskId, hours: h, note });
+      toast.success(`Logged ${h}h.`);
+      setHours("");
+      setNote("");
+      onChanged();
+    } catch (err) {
+      setFormError(err?.response?.data?.error || "Couldn't log time. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section>
+      <SectionLabel>Time Logs · {totalHours}h</SectionLabel>
+
+      {logs.length === 0 ? (
+        <p className="mb-3 text-sm text-muted-foreground">No time logged yet.</p>
+      ) : (
+        <ul className="mb-3 flex flex-col gap-2">
+          {logs.map((l) => (
+            <li key={l.id} className="flex items-start gap-2.5 rounded-xl border border-border bg-foreground/[0.01] p-2.5">
+              <AvatarInitials name={l.user.name} className="mt-0.5 h-6 w-6" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{l.user.name}</span>
+                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{l.hours}h · {fmtDate(l.loggedAt)}</span>
+                </div>
+                {l.note && <p className="mt-0.5 text-xs text-muted-foreground">{l.note}</p>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {canLog ? (
+        <form onSubmit={handleSubmit} className="grid gap-2 rounded-xl border border-border/60 bg-foreground/[0.02] p-3">
+          <FormError message={formError} />
+          <div className="flex items-start gap-2">
+            <Input type="number" step="0.25" min="0" placeholder="Hrs" value={hours} onChange={(e) => setHours(e.target.value)} className="w-20 text-xs tabular-nums" />
+            <Textarea placeholder="What did you work on? (optional)" value={note} onChange={(e) => setNote(e.target.value)} className="min-h-9 flex-1 text-xs" rows={1} />
+            <Button type="submit" size="sm" disabled={saving}>
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {saving ? "Logging…" : "Log"}
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <p className="text-xs text-muted-foreground">Only the assignee or a supervisor can log time.</p>
+      )}
+    </section>
+  );
+}
