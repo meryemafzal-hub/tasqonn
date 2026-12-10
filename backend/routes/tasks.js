@@ -3,10 +3,24 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { runAllRulesForTask } = require("../services/anomalyService");
+const { emitActivity } = require("../services/activityFeed");
+const {
+  getTaskWithTeam,
+  canAccessTeam,
+  canSuperviseTeam,
+  accessibleTeamIds,
+  getProjectTeamId,
+} = require("../services/access");
 
 const router = express.Router();
 
 router.use(requireAuth);
+
+// Is this user a member (any in-team role) of the team?
+async function isTeamMember(userId, teamId) {
+  const m = await prisma.teamMember.findFirst({ where: { userId, teamId } });
+  return !!m;
+}
 
 const VALID_STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
 const VALID_PRIORITIES = ["LOW", "MEDIUM", "HIGH"];
@@ -16,8 +30,22 @@ router.get("/", async (req, res) => {
   try {
     const projectId = req.query.projectId ? Number(req.query.projectId) : undefined;
 
+    // One project: the user must belong to its team. No project: only tasks of the user's teams.
+    let where;
+    if (projectId) {
+      const teamId = await getProjectTeamId(projectId);
+      if (teamId === null) return res.status(404).json({ error: "Project not found" });
+      if (!(await canAccessTeam(req.user, teamId))) {
+        return res.status(403).json({ error: "Forbidden: not your team" });
+      }
+      where = { projectId };
+    } else {
+      const teamIds = await accessibleTeamIds(req.user);
+      where = teamIds ? { project: { teamId: { in: teamIds } } } : undefined;
+    }
+
     const tasks = await prisma.task.findMany({
-      where: projectId ? { projectId } : undefined,
+      where,
       include: {
         assignedTo: { select: { id: true, name: true } },
         _count: {
@@ -54,6 +82,15 @@ router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
     }
     if (priority && !VALID_PRIORITIES.includes(priority)) {
       return res.status(400).json({ error: "Invalid priority" });
+    }
+
+    const teamId = await getProjectTeamId(Number(projectId));
+    if (teamId === null) return res.status(404).json({ error: "Project not found" });
+    if (!(await canSuperviseTeam(req.user, teamId))) {
+      return res.status(403).json({ error: "Only a supervisor of this team can create tasks" });
+    }
+    if (assignedToId && !(await isTeamMember(Number(assignedToId), teamId))) {
+      return res.status(400).json({ error: "Assignee must be a member of the project's team" });
     }
 
     const task = await prisma.task.create({
@@ -97,11 +134,15 @@ router.get("/:id", async (req, res) => {
         },
         anomalies: { orderBy: { detectedAt: "desc" } },
         requiredSkills: { include: { skill: true } },
+        project: { select: { teamId: true } },
       },
     });
 
     if (!task) {
       return res.status(404).json({ error: "Task not found" });
+    }
+    if (!(await canAccessTeam(req.user, task.project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
     }
     res.json(task);
   } catch (err) {
@@ -117,12 +158,14 @@ router.patch("/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
 
-    const task = await prisma.task.findUnique({ where: { id } });
+    const task = await getTaskWithTeam(id);
     if (!task) {
       return res.status(404).json({ error: "Task not found" });
     }
+    const teamId = task.project.teamId;
 
-    const isSupervisor = ["SUPERVISOR", "ADMIN"].includes(req.user.role);
+    // Supervisor powers apply only inside teams the user actually supervises.
+    const isSupervisor = await canSuperviseTeam(req.user, teamId);
     const sentKeys = Object.keys(req.body);
 
     if (!isSupervisor) {
@@ -154,6 +197,9 @@ router.patch("/:id", async (req, res) => {
     }
     if (sentKeys.includes("assignedToId")) {
       data.assignedToId = req.body.assignedToId ? Number(req.body.assignedToId) : null;
+      if (data.assignedToId && !(await isTeamMember(data.assignedToId, teamId))) {
+        return res.status(400).json({ error: "Assignee must be a member of the project's team" });
+      }
     }
     if (sentKeys.includes("dueDate")) {
       data.dueDate = req.body.dueDate ? new Date(req.body.dueDate) : null;
@@ -184,8 +230,7 @@ router.patch("/:id", async (req, res) => {
           actorName: actor?.name || "Someone",
         },
       });
-      const io = req.app.get("io");
-      if (io) io.emit("activity:new", activity);
+      await emitActivity(req.app.get("io"), activity);
     }
 
     // Anomaly rule: moving a task to DONE with no evidence raises a flag.
@@ -204,6 +249,11 @@ router.patch("/:id", async (req, res) => {
 router.delete("/:id", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {
     const id = Number(req.params.id);
+    const task = await getTaskWithTeam(id);
+    if (!task) return res.status(404).json({ error: "Task not found" });
+    if (!(await canSuperviseTeam(req.user, task.project.teamId))) {
+      return res.status(403).json({ error: "Only a supervisor of this team can delete tasks" });
+    }
     await prisma.task.delete({ where: { id } });
     res.json({ ok: true });
   } catch (err) {

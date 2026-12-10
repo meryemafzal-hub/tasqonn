@@ -4,7 +4,6 @@ require("dotenv").config();
 const http = require("http");
 const express = require("express");
 const cors = require("cors");
-const path = require("path");
 const { Server } = require("socket.io");
 
 const authRoutes = require("./routes/auth");
@@ -19,16 +18,24 @@ const dashboardRoutes = require("./routes/dashboard");
 const sprintRoutes = require("./routes/sprints");
 const skillRoutes = require("./routes/skills");
 const reportRoutes = require("./routes/reports");
+const jwt = require("jsonwebtoken");
+const { JWT_SECRET } = require("./middleware/auth");
+const { memberTeamIds } = require("./services/access");
 const { startCronJobs } = require("./services/cronService");
 
 const app = express();
 
 // ---------- Global middleware ----------
-app.use(cors());
+// Only the frontend origin(s) listed in CORS_ORIGIN (comma-separated) may call the API.
+const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:3000")
+  .split(",")
+  .map((o) => o.trim());
+app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
 
-// Serve uploaded evidence files statically (used in later milestones).
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+// NOTE: uploaded evidence is deliberately NOT served statically.
+// Files are only reachable through GET /api/evidence/:id/file, which checks
+// the login token and team membership first.
 
 // ---------- Routes ----------
 app.get("/api/health", (req, res) => {
@@ -53,10 +60,25 @@ app.use("/api/reports", reportRoutes);
 // real-time feed yet (that is Part 2 scope).
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: "*" },
+  cors: { origin: allowedOrigins },
 });
 
-io.on("connection", (socket) => {
+// Reject sockets that do not present a valid login token.
+io.use((socket, next) => {
+  try {
+    const payload = jwt.verify(socket.handshake.auth.token, JWT_SECRET);
+    socket.user = { id: payload.id, role: payload.role };
+    next();
+  } catch (err) {
+    next(new Error("Unauthorized"));
+  }
+});
+
+io.on("connection", async (socket) => {
+  // Each socket only joins the rooms of teams the user belongs to, so live
+  // activity from other teams is never delivered to them.
+  const teamIds = await memberTeamIds(socket.user.id);
+  teamIds.forEach((id) => socket.join(`team:${id}`));
   console.log("Socket connected:", socket.id);
   socket.on("disconnect", () => {
     console.log("Socket disconnected:", socket.id);

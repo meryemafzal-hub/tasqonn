@@ -10,6 +10,9 @@ router.get("/", requireAuth, async (req, res) => {
   try {
     const search = (req.query.search || "").trim();
 
+    // Require a real search term so the endpoint cannot be used to dump every account.
+    if (search.length < 2) return res.json([]);
+
     const users = await prisma.user.findMany({
       where: search
         ? {

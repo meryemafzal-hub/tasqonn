@@ -14,7 +14,6 @@ import {
   ArrowRight,
   ShieldCheck,
   User,
-  Sparkles,
   Lock,
   Mail,
   UserCircle,
@@ -39,7 +38,7 @@ const signupSchema = z.object({
   name: z.string().min(2, "Name is too short"),
   email: z.string().email("Enter a valid email"),
   password: z.string().min(6, "Password must be at least 6 characters"),
-  role: z.enum(["ADMIN", "SUPERVISOR", "MEMBER"]),
+  role: z.enum(["SUPERVISOR", "MEMBER"]),
 });
 
 const ROLES = [
@@ -54,12 +53,6 @@ const ROLES = [
     label: "Supervisor",
     blurb: "Review tasks, approve/reject proof",
     icon: ShieldCheck,
-  },
-  {
-    id: "ADMIN",
-    label: "Admin",
-    blurb: "Manage teams, projects and access",
-    icon: Sparkles,
   },
 ];
 
@@ -236,7 +229,7 @@ export default function SignupPage() {
                       <FormLabel className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
                         Select Your Role
                       </FormLabel>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 gap-2">
                         {ROLES.map((r) => {
                           const active = selectedRole === r.id;
                           return (

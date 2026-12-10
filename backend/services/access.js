@@ -36,9 +36,46 @@ async function memberTeamIds(userId) {
   return memberships.map((m) => m.teamId);
 }
 
+// ---- Team-scoped checks used by every route ----
+// A global ADMIN may act on any team. Everyone else must belong to the team.
+
+// May this user view data that belongs to the team?
+async function canAccessTeam(user, teamId) {
+  if (user.role === "ADMIN") return true;
+  const membership = await prisma.teamMember.findFirst({
+    where: { userId: user.id, teamId },
+  });
+  return !!membership;
+}
+
+// May this user change data / review evidence for the team?
+async function canSuperviseTeam(user, teamId) {
+  if (user.role === "ADMIN") return true;
+  return isTeamSupervisor(user.id, teamId);
+}
+
+// Team ids the user may see, or null for ADMIN (meaning "no restriction").
+async function accessibleTeamIds(user) {
+  if (user.role === "ADMIN") return null;
+  return memberTeamIds(user.id);
+}
+
+// Look up a project's teamId (null if the project does not exist).
+async function getProjectTeamId(projectId) {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { teamId: true },
+  });
+  return project ? project.teamId : null;
+}
+
 module.exports = {
   getTaskWithTeam,
   isTeamSupervisor,
   supervisedTeamIds,
   memberTeamIds,
+  canAccessTeam,
+  canSuperviseTeam,
+  accessibleTeamIds,
+  getProjectTeamId,
 };

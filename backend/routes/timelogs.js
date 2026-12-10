@@ -2,7 +2,13 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
-const { getTaskWithTeam, isTeamSupervisor } = require("../services/access");
+const {
+  getTaskWithTeam,
+  isTeamSupervisor,
+  canAccessTeam,
+  accessibleTeamIds,
+  getProjectTeamId,
+} = require("../services/access");
 
 const router = express.Router();
 
@@ -62,8 +68,22 @@ router.get("/", async (req, res) => {
   try {
     const taskId = req.query.taskId ? Number(req.query.taskId) : undefined;
 
+    // One task: the user must belong to its team. No task: only logs of the user's teams.
+    const where = {};
+    if (taskId) {
+      const task = await getTaskWithTeam(taskId);
+      if (!task) return res.status(404).json({ error: "Task not found" });
+      if (!(await canAccessTeam(req.user, task.project.teamId))) {
+        return res.status(403).json({ error: "Forbidden: not your team" });
+      }
+      where.taskId = taskId;
+    } else {
+      const teamIds = await accessibleTeamIds(req.user);
+      if (teamIds) where.task = { project: { teamId: { in: teamIds } } };
+    }
+
     const logs = await prisma.timeLog.findMany({
-      where: taskId ? { taskId } : undefined,
+      where,
       include: { user: { select: { id: true, name: true } } },
       orderBy: { loggedAt: "desc" },
     });
@@ -81,6 +101,12 @@ router.get("/summary", async (req, res) => {
     const projectId = req.query.projectId ? Number(req.query.projectId) : undefined;
     if (!projectId) {
       return res.status(400).json({ error: "projectId is required" });
+    }
+
+    const teamId = await getProjectTeamId(projectId);
+    if (teamId === null) return res.status(404).json({ error: "Project not found" });
+    if (!(await canAccessTeam(req.user, teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
     }
 
     // Group all time logs on this project's tasks by user.

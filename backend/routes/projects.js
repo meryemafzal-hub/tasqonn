@@ -2,6 +2,7 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
+const { canAccessTeam, canSuperviseTeam, accessibleTeamIds } = require("../services/access");
 
 const router = express.Router();
 
@@ -12,8 +13,20 @@ router.get("/", async (req, res) => {
   try {
     const teamId = req.query.teamId ? Number(req.query.teamId) : undefined;
 
+    // A specific team: the user must belong to it. No team: only the user's own teams.
+    let where;
+    if (teamId) {
+      if (!(await canAccessTeam(req.user, teamId))) {
+        return res.status(403).json({ error: "Forbidden: not your team" });
+      }
+      where = { teamId };
+    } else {
+      const teamIds = await accessibleTeamIds(req.user);
+      where = teamIds ? { teamId: { in: teamIds } } : undefined;
+    }
+
     const projects = await prisma.project.findMany({
-      where: teamId ? { teamId } : undefined,
+      where,
       include: { _count: { select: { tasks: true } } },
       orderBy: { createdAt: "desc" },
     });
@@ -31,6 +44,10 @@ router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
     const { name, description, teamId } = req.body;
     if (!name || !teamId) {
       return res.status(400).json({ error: "name and teamId are required" });
+    }
+
+    if (!(await canSuperviseTeam(req.user, Number(teamId)))) {
+      return res.status(403).json({ error: "Only a supervisor of this team can create projects" });
     }
 
     const project = await prisma.project.create({
@@ -74,6 +91,9 @@ router.get("/:id", async (req, res) => {
 
     if (!project) {
       return res.status(404).json({ error: "Project not found" });
+    }
+    if (!(await canAccessTeam(req.user, project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
     }
     res.json(project);
   } catch (err) {

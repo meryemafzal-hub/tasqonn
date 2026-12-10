@@ -1,6 +1,7 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
+const { getTaskWithTeam, canSuperviseTeam } = require("../services/access");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -45,9 +46,20 @@ router.post("/user", async (req, res) => {
     if (!skillName || !skillName.trim()) {
       return res.status(400).json({ error: "skillName is required" });
     }
-    const targetUserId = userId && ["ADMIN", "SUPERVISOR"].includes(req.user.role)
-      ? Number(userId)
-      : req.user.id;
+    let targetUserId = req.user.id;
+    if (userId && Number(userId) !== req.user.id) {
+      // Editing someone else's skills: only ADMIN, or a supervisor of a team that person is in.
+      const sharedTeam = await prisma.teamMember.findFirst({
+        where: {
+          userId: Number(userId),
+          team: { members: { some: { userId: req.user.id, roleInTeam: "SUPERVISOR" } } },
+        },
+      });
+      if (req.user.role !== "ADMIN" && !sharedTeam) {
+        return res.status(403).json({ error: "Forbidden: not your team" });
+      }
+      targetUserId = Number(userId);
+    }
 
     const skill = await prisma.skill.upsert({
       where: { name: skillName.trim() },
@@ -102,6 +114,12 @@ router.post("/task/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (req, res
   try {
     const taskId = Number(req.params.taskId);
     const { skillNames = [] } = req.body;
+
+    const owned = await getTaskWithTeam(taskId);
+    if (!owned) return res.status(404).json({ error: "Task not found" });
+    if (!(await canSuperviseTeam(req.user, owned.project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
 
     await prisma.taskSkill.deleteMany({ where: { taskId } });
 
@@ -160,6 +178,9 @@ router.post("/auto-assign/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (r
     });
 
     if (!task) return res.status(404).json({ error: "Task not found" });
+    if (!(await canSuperviseTeam(req.user, task.project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
 
     const requiredSkillIds = new Set(task.requiredSkills.map((rs) => rs.skillId));
     const candidates = task.project.team.members.map((m) => m.user);
