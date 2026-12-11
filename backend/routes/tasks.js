@@ -2,7 +2,10 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
-const { runAllRulesForTask } = require("../services/anomalyService");
+const { runAllRulesForTask, checkBulkClosure } = require("../services/anomalyService");
+const { verifyTaskGithub } = require("../services/githubVerification");
+const { enqueue } = require("../services/jobQueue");
+const { appendAudit } = require("../services/audit");
 const { emitActivity } = require("../services/activityFeed");
 const {
   getTaskWithTeam,
@@ -179,6 +182,14 @@ router.patch("/:id", async (req, res) => {
       }
     }
 
+    // Optional per-project policy: no evidence, no DONE.
+    if (req.body.status === "DONE" && task.status !== "DONE" && task.project.enforceEvidence) {
+      const evidenceCount = await prisma.evidenceFile.count({ where: { taskId: id } });
+      if (evidenceCount === 0) {
+        return res.status(400).json({ error: "This project requires evidence before a task can be marked DONE" });
+      }
+    }
+
     // Build the update object from whitelisted fields only.
     const data = {};
     if (sentKeys.includes("title")) data.title = req.body.title;
@@ -231,11 +242,22 @@ router.patch("/:id", async (req, res) => {
         },
       });
       await emitActivity(req.app.get("io"), activity);
+      await appendAudit({
+        actorId: req.user.id,
+        action: "task.status_changed",
+        entity: "Task",
+        entityId: id,
+        payload: { from: task.status, to: data.status },
+      });
     }
 
-    // Anomaly rule: moving a task to DONE with no evidence raises a flag.
+    // Anomaly rules: moving a task to DONE is checked straight away (cheap rules),
+    // while GitHub verification runs in the background.
     if (data.status === "DONE") {
       await runAllRulesForTask(id);
+      const actor = await prisma.user.findUnique({ where: { id: req.user.id }, select: { name: true } });
+      if (actor) await checkBulkClosure(id, actor.name);
+      enqueue("verify-github", () => verifyTaskGithub(id));
     }
 
     res.json(updated);

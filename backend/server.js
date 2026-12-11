@@ -18,6 +18,9 @@ const dashboardRoutes = require("./routes/dashboard");
 const sprintRoutes = require("./routes/sprints");
 const skillRoutes = require("./routes/skills");
 const reportRoutes = require("./routes/reports");
+const githubRoutes = require("./routes/github");
+const auditRoutes = require("./routes/audit");
+const riskRoutes = require("./routes/risk");
 const jwt = require("jsonwebtoken");
 const { JWT_SECRET } = require("./middleware/auth");
 const { memberTeamIds } = require("./services/access");
@@ -31,7 +34,14 @@ const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:3000")
   .split(",")
   .map((o) => o.trim());
 app.use(cors({ origin: allowedOrigins }));
-app.use(express.json());
+// Keep the raw bytes too: GitHub's webhook signature is computed over them.
+app.use(
+  express.json({
+    verify: (req, res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 
 // NOTE: uploaded evidence is deliberately NOT served statically.
 // Files are only reachable through GET /api/evidence/:id/file, which checks
@@ -54,6 +64,9 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/sprints", sprintRoutes);
 app.use("/api/skills", skillRoutes);
 app.use("/api/reports", reportRoutes);
+app.use("/api/github", githubRoutes);
+app.use("/api/audit", auditRoutes);
+app.use("/api/risk", riskRoutes);
 
 // ---------- HTTP + Socket.io server ----------
 // Socket.io is wired up so the instance exists, but Part 1 does not push a

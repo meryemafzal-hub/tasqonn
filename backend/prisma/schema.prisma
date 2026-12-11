@@ -52,6 +52,12 @@ enum AnomalyType {
   SPEED_ANOMALY
   DUPLICATE_UPLOAD
   IDLE_MEMBER
+  GITHUB_AUTHOR_MISMATCH
+  GITHUB_PR_NOT_MERGED
+  GITHUB_CI_FAILING
+  GITHUB_TRIVIAL_DIFF
+  EVIDENCE_PREDATES_TASK
+  BULK_CLOSURE
 }
 
 enum SprintStatus {
@@ -75,6 +81,7 @@ model User {
   role             Role     @default(MEMBER)
   isVerified       Boolean  @default(false)
   twoFactorEnabled Boolean  @default(false)
+  githubLogin      String?  @unique // used to check that the PR author is the assignee
   createdAt        DateTime @default(now())
 
   teamMemberships TeamMember[]
@@ -122,9 +129,16 @@ model Project {
   teamId      Int
   createdAt   DateTime @default(now())
 
-  team    Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  tasks   Task[]
-  sprints Sprint[]
+  // GitHub integration (all optional). githubRepo looks like "owner/name".
+  githubRepo          String?
+  githubWebhookSecret String?
+  // When true, a task cannot be moved to DONE until it has evidence.
+  enforceEvidence     Boolean @default(false)
+
+  team         Team          @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  tasks        Task[]
+  sprints      Sprint[]
+  githubPullRequests GithubPullRequest[]
 }
 
 model Sprint {
@@ -163,6 +177,7 @@ model Task {
   evidence       EvidenceFile[]
   anomalies      AnomalyLog[]
   requiredSkills TaskSkill[]
+  githubPullRequests GithubPullRequest[]
 }
 
 model TimeLog {
@@ -183,6 +198,9 @@ model EvidenceFile {
   uploadedById Int
   filePath     String
   fileHash     String?
+  perceptualHash String? // 64-bit dHash as 16 hex chars (images only)
+  exifTakenAt  DateTime? // EXIF "date taken" if the image has one
+  verifiedAt   DateTime? // set when the background verification job has run
   fileType     EvidenceType   @default(SCREENSHOT)
   status       EvidenceStatus @default(PENDING)
   uploadedAt   DateTime       @default(now())
@@ -199,6 +217,9 @@ model AnomalyLog {
   message    String
   detectedAt DateTime    @default(now())
   resolved   Boolean     @default(false)
+  score      Float? // 0-100 risk contribution of this flag
+  details    String? // JSON text: the numbers behind the message (for explainability)
+  resolution String? // supervisor verdict: "TRUE_POSITIVE" or "FALSE_POSITIVE"
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 }
@@ -252,4 +273,41 @@ model TaskSkill {
   skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
 
   @@unique([taskId, skillId])
+}
+
+// One row per GitHub pull request, updated as webhooks arrive.
+// lastDeliveryId is GitHub's X-GitHub-Delivery header; a re-sent webhook is ignored.
+model GithubPullRequest {
+  id             Int      @id @default(autoincrement())
+  projectId      Int
+  taskId         Int? // set when the PR title/branch mentions the task (e.g. "TASK-12")
+  prNumber       Int
+  authorLogin    String
+  title          String
+  merged         Boolean  @default(false)
+  additions      Int      @default(0)
+  deletions      Int      @default(0)
+  ciState        String? // "success" | "failure" | "pending" | null (unknown)
+  headSha        String?
+  lastDeliveryId String?
+  updatedAt      DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  task    Task?   @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, prNumber])
+}
+
+// Append-only, tamper-evident log. Every row stores the hash of the row before it,
+// so editing or deleting an old row breaks every hash after it (see services/audit.js).
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  actorId   Int? // null for system/webhook actions
+  action    String
+  entity    String
+  entityId  Int?
+  payload   String // JSON text
+  prevHash  String
+  hash      String
+  createdAt DateTime
 }

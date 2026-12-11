@@ -14,7 +14,9 @@ const {
   accessibleTeamIds,
 } = require("../services/access");
 const { emitActivity } = require("../services/activityFeed");
-const { autoResolveOnUpload, checkDuplicateUpload } = require("../services/anomalyService");
+const { autoResolveOnUpload, checkDuplicateUpload, verifyEvidenceFile } = require("../services/anomalyService");
+const { enqueue } = require("../services/jobQueue");
+const { appendAudit } = require("../services/audit");
 
 const router = express.Router();
 
@@ -87,6 +89,17 @@ router.post("/", upload.single("file"), async (req, res) => {
 
     await autoResolveOnUpload(Number(taskId));
     await checkDuplicateUpload(Number(taskId), fileHash);
+
+    // Slower checks (perceptual hash, EXIF) run in the background after we reply.
+    const { buffer, mimetype } = req.file;
+    enqueue("verify-evidence", () => verifyEvidenceFile(evidence.id, buffer, mimetype));
+    await appendAudit({
+      actorId: req.user.id,
+      action: "evidence.uploaded",
+      entity: "EvidenceFile",
+      entityId: evidence.id,
+      payload: { taskId: Number(taskId), fileHash, fileType: finalType },
+    });
 
     const activity = await prisma.activityLog.create({
       data: {
@@ -170,6 +183,13 @@ async function reviewEvidence(req, res, newStatus) {
     const updated = await prisma.evidenceFile.update({
       where: { id: evidence.id },
       data: { status: newStatus },
+    });
+    await appendAudit({
+      actorId: req.user.id,
+      action: `evidence.${newStatus.toLowerCase()}`,
+      entity: "EvidenceFile",
+      entityId: evidence.id,
+      payload: { taskId: evidence.taskId, previousStatus: evidence.status },
     });
     res.json(updated);
   } catch (err) {

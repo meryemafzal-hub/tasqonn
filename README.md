@@ -2,9 +2,9 @@
 
 **Task, Team & Workload Management — with built-in evidence-of-work verification and anomaly detection.**
 
-TasqOn is a Trello/Jira-style project manager for student and small teams, with one twist that sets it apart: every unit of work can be backed by uploaded **evidence** (screenshots, documents, commit links, videos) that a supervisor approves or rejects, and the system automatically **flags anomalies** — starting with tasks marked *Done* without any proof of work.
+TasqOn is a Trello/Jira-style project manager for student and small teams, with one twist that sets it apart: every unit of work can be backed by uploaded **evidence** (screenshots, documents, commit links, videos) that a supervisor approves or rejects, and the system automatically **verifies** that evidence and **flags anomalies** with an explanation of why.
 
-This repository is **FYP Part 1** (the MVP slice). See the scope statement at the bottom.
+**Research focus:** automated verification of task-completion evidence with explainable anomaly scoring, evaluated against injected ground truth and a pilot study. See [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md) and [docs/EVALUATION_RESULTS.md](docs/EVALUATION_RESULTS.md).
 
 ---
 
@@ -12,10 +12,12 @@ This repository is **FYP Part 1** (the MVP slice). See the scope statement at th
 
 **Backend**
 - Node.js + Express.js
-- Prisma ORM + SQLite (`file:./dev.db`)
-- JWT auth (`jsonwebtoken`) + `bcryptjs`
-- Multer for local file uploads (`backend/uploads/`)
-- Socket.io (installed; real-time feed is Part 2)
+- Prisma ORM + PostgreSQL (Supabase); see `backend/prisma/schema.prisma`
+- JWT auth (`jsonwebtoken`) + `bcryptjs`, email OTP / 2FA via Nodemailer
+- Multer uploads, stored on Cloudinary when configured, otherwise in `backend/uploads/` (never served statically)
+- Socket.io: authenticated, one room per team, used for the live activity feed
+- GitHub webhooks (HMAC-verified) for pull-request / CI evidence
+- Node's built-in test runner (`npm test`), no extra test dependency
 - JavaScript (no TypeScript)
 
 **Frontend**
@@ -36,11 +38,26 @@ This repository is **FYP Part 1** (the MVP slice). See the scope statement at th
 **Backend**
 ```bash
 cd backend
+cp env.txt .env         # then edit .env: DATABASE_URL, a 32+ character JWT_SECRET, CORS_ORIGIN
 npm install
-npx prisma db push      # create the SQLite schema
+npx prisma db push      # create / update the schema (adds new columns and tables safely)
 npm run seed            # load demo data (idempotent — safe to re-run)
 npm run dev             # http://localhost:5001
 ```
+
+The server refuses to start without a `JWT_SECRET` of at least 32 characters. Generate one with
+`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`.
+
+**Tests and evaluation** (no database needed)
+```bash
+cd backend
+npm test                # unit tests for the verification, scoring and audit logic
+npm run eval            # injected-anomaly experiment -> docs/EVALUATION_RESULTS.md
+```
+
+**Optional: perceptual image hashing.** Decoding images needs the `jimp` package, which is not
+installed by default. Without it the app still runs and only the exact (SHA-256) duplicate check
+applies. To enable near-duplicate detection run `npm install jimp` in `backend/`.
 
 **Frontend** (in a second terminal)
 ```bash
@@ -73,17 +90,28 @@ A full click-by-click walkthrough for the defense is in **[docs/DEMO_SCRIPT.md](
 
 ---
 
-## Features (Part 1 MVP)
+## Features
 
-- Auth: signup / login, JWT, role-based middleware (ADMIN / SUPERVISOR / MEMBER)
-- Teams, team members, projects, tasks — full CRUD with role rules
-- Kanban board (TODO → IN_PROGRESS → IN_REVIEW → DONE) with drag-and-drop
-- Time logging per task + per-member hours summary
-- Evidence upload (local storage) with supervisor approve / reject
-- Anomaly rule **NO_EVIDENCE**: a task marked *Done* with zero evidence is auto-flagged; uploading evidence auto-resolves it
-- Supervisor dashboard: stat cards, hours-per-member bar chart (colour-coded), active-anomaly panel, recent-activity feed
-- Member dashboard: my open tasks, hours this week, my recent evidence
-- Seed script with realistic demo data
+**Core**
+- Auth: signup / login, JWT, email OTP, optional 2FA, role-based middleware (ADMIN / SUPERVISOR / MEMBER). ADMIN accounts cannot be self-registered.
+- Teams, team members, projects, tasks with team-scoped access control
+- Kanban board with drag-and-drop, sprints and burndown, skills and auto-assignment, CSV / PDF reports
+- Time logging, evidence upload with supervisor approve / reject (nobody can review their own evidence)
+
+**Verification and integrity**
+- Rules: `NO_EVIDENCE`, `SPEED_ANOMALY`, `DUPLICATE_UPLOAD` (exact SHA-256 and perceptual near-duplicate), `IDLE_MEMBER`, `BULK_CLOSURE`, `EVIDENCE_PREDATES_TASK` (EXIF date)
+- GitHub: PR author vs assignee, unmerged PR, failing CI, trivial diff vs hours logged
+- Optional per-project switch: evidence required before a task can be marked DONE
+- Explainable risk scores per task and per member (z-score / IQR / Gini), shown in the project's *Risk & Integrity* tab
+- Supervisors label resolved flags `TRUE_POSITIVE` / `FALSE_POSITIVE`, which gives real precision data for the pilot
+- Hash-chained audit log (`GET /api/audit/verify`, ADMIN only)
+- Slow checks run in a background job queue, so uploads stay fast
+
+**Connecting GitHub**
+1. A supervisor opens a project, then *Risk & Integrity*, enters `owner/repo` and saves. A webhook secret is shown once.
+2. In the GitHub repo: Settings, Webhooks, payload URL `https://<backend>/api/github/webhook/<projectId>`, content type `application/json`, the secret, events *Pull requests* and *Check suites*.
+3. Each member saves their GitHub username on the dashboard.
+4. Put `TASK-<id>` in the PR title or branch name to link it to a task.
 
 ---
 
@@ -97,17 +125,11 @@ A full click-by-click walkthrough for the defense is in **[docs/DEMO_SCRIPT.md](
 
 ---
 
-## FYP Scope
+## Documentation
 
-**Part 1 (this repo)** delivers the MVP above: the auth + team/project/task core, the
-Kanban board, and the novel **evidence + anomaly loop** with a reporting dashboard.
-
-**Part 2 (roadmap — intentionally not built yet):**
-- Additional anomaly rules: `FAKE_PROGRESS`, `SPEED_ANOMALY`, `DUPLICATE_UPLOAD`, `IDLE_MEMBER`
-- Sprints, backlog and burndown charts
-- Skills module + skill-based auto-assignment
-- PDF / CSV report generation
-- `WorkloadSnapshot` cron jobs
-- Real-time Socket.io activity feed
-- Password reset, OAuth, 2FA
-- Cloud file storage (S3 / Firebase)
+| File | What it is |
+|------|------------|
+| [docs/FYP_UPGRADE_CHANGES.md](docs/FYP_UPGRADE_CHANGES.md) | Everything changed after the teachers' review, and what is still open |
+| [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md) | Pilot study, SUS survey and measurement plan |
+| [docs/EVALUATION_RESULTS.md](docs/EVALUATION_RESULTS.md) | Output of the synthetic injected-anomaly experiment (with its limitations) |
+| docs/TasqOn_FYP_Part1_Report.md | The Part 1 report as submitted (describes the earlier SQLite MVP) |

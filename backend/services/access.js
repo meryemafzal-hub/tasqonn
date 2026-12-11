@@ -6,7 +6,7 @@ const prisma = require("../prisma/client");
 async function getTaskWithTeam(taskId) {
   return prisma.task.findUnique({
     where: { id: taskId },
-    include: { project: { select: { teamId: true } } },
+    include: { project: { select: { teamId: true, enforceEvidence: true } } },
   });
 }
 

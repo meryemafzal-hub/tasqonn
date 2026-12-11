@@ -9,6 +9,10 @@ const {
   getProjectTeamId,
 } = require("../services/access");
 const { checkIdleMembers } = require("../services/anomalyService");
+const { appendAudit } = require("../services/audit");
+
+// Supervisor verdict on a flag; used to measure precision on real pilot data.
+const VALID_RESOLUTIONS = ["TRUE_POSITIVE", "FALSE_POSITIVE"];
 
 const router = express.Router();
 
@@ -106,9 +110,19 @@ router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res
       return res.status(403).json({ error: "Forbidden: not your team" });
     }
 
+    const resolution = VALID_RESOLUTIONS.includes(req.body && req.body.resolution)
+      ? req.body.resolution
+      : null;
     const updated = await prisma.anomalyLog.update({
       where: { id: anomaly.id },
-      data: { resolved: true },
+      data: { resolved: true, resolution },
+    });
+    await appendAudit({
+      actorId: req.user.id,
+      action: "anomaly.resolved",
+      entity: "AnomalyLog",
+      entityId: anomaly.id,
+      payload: { resolution },
     });
     res.json(updated);
   } catch (err) {

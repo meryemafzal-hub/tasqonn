@@ -50,6 +50,7 @@ import { io as createSocket } from "socket.io-client";
 import TeamsSection from "@/components/dashboard/TeamsSection";
 import SkillsCard from "@/components/dashboard/SkillsCard";
 import SecurityCard from "@/components/dashboard/SecurityCard";
+import GithubCard from "@/components/dashboard/GithubCard";
 import { SpatialCard } from "@/components/ui/spatial";
 import { AnimatedNumber, Sparkline } from "@/components/charts/charts";
 
@@ -144,6 +145,7 @@ export default function SupervisorDashboard({ user }) {
       {/* ---- Skills & Security ---- */}
       <SkillsCard />
       <SecurityCard user={user} />
+      <GithubCard user={user} />
 
       {/* ---- Teams ---- */}
       <TeamsSection canCreate={["SUPERVISOR", "ADMIN"].includes(user.role)} />

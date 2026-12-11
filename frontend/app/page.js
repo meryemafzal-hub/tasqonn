@@ -8,7 +8,7 @@ import { ProblemSolution } from "@/components/landing/problem-solution";
 import { Features } from "@/components/landing/features";
 import { Analytics } from "@/components/landing/analytics";
 import { Workflow } from "@/components/landing/workflow";
-import { Testimonials } from "@/components/landing/testimonials";
+import { Integrity } from "@/components/landing/integrity";
 import { CTA } from "@/components/landing/cta";
 import { Footer } from "@/components/landing/footer";
 import { ScrollProgress } from "@/components/landing/scroll-progress";
@@ -26,7 +26,7 @@ export default function HomePage() {
         <Features />
         <Analytics />
         <Workflow />
-        <Testimonials />
+        <Integrity />
         <CTA />
       </main>
       <Footer />
