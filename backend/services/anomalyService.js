@@ -1,16 +1,37 @@
 // Anomaly detection service — pluggable rule registry.
-// Rules: NO_EVIDENCE, SPEED_ANOMALY, DUPLICATE_UPLOAD, IDLE_MEMBER.
+// Rules: NO_EVIDENCE, SPEED_ANOMALY, DUPLICATE_UPLOAD (exact + near-duplicate image),
+// IDLE_MEMBER, BULK_CLOSURE, EVIDENCE_PREDATES_TASK. GitHub rules live in githubVerification.js.
 const prisma = require("../prisma/client");
+const { appendAudit } = require("./audit");
+const {
+  perceptualHash,
+  readExifDate,
+  isNearDuplicate,
+  hammingDistance,
+  evaluateEvidenceTime,
+} = require("./evidenceAnalysis");
+const { ruleNoEvidence, ruleSpeed, ruleBulkClosure, BULK_WINDOW_MINUTES } = require("./rules");
 
-async function createAnomalyIfNew({ taskId, type, severity, message }) {
+// `score` (0-100) and `details` (the numbers behind the message) are optional;
+// they feed the risk model and make every flag explainable.
+async function createAnomalyIfNew({ taskId, type, severity, message, score, details }) {
   const existing = await prisma.anomalyLog.findFirst({
     where: { taskId, type, resolved: false },
   });
   if (existing) return existing;
 
-  return prisma.anomalyLog.create({
-    data: { taskId, type, severity, message },
+  const anomaly = await prisma.anomalyLog.create({
+    data: {
+      taskId,
+      type,
+      severity,
+      message,
+      score: score ?? null,
+      details: details ? JSON.stringify(details) : null,
+    },
   });
+  await appendAudit({ action: "anomaly.flagged", entity: "AnomalyLog", entityId: anomaly.id, payload: { taskId, type, message } });
+  return anomaly;
 }
 
 // 1. NO_EVIDENCE: Task marked DONE with zero evidence files.
@@ -21,12 +42,8 @@ async function checkNoEvidence(taskId) {
   const evidenceCount = await prisma.evidenceFile.count({ where: { taskId } });
   if (evidenceCount > 0) return null;
 
-  return createAnomalyIfNew({
-    taskId,
-    type: "NO_EVIDENCE",
-    severity: "MEDIUM",
-    message: "Task marked DONE without any evidence uploaded",
-  });
+  const finding = ruleNoEvidence({ status: task.status, evidenceCount });
+  return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
 // 2. SPEED_ANOMALY: Task marked DONE suspiciously fast (< 5 mins from creation and < 0.25h logged).
@@ -41,15 +58,8 @@ async function checkSpeedAnomaly(taskId) {
   });
   const totalHours = logs._sum.hours || 0;
 
-  if (ageMinutes < 5 && totalHours < 0.25) {
-    return createAnomalyIfNew({
-      taskId,
-      type: "SPEED_ANOMALY",
-      severity: "HIGH",
-      message: `Task completed in ${Math.max(1, Math.round(ageMinutes))}m with ${totalHours}h logged`,
-    });
-  }
-  return null;
+  const finding = ruleSpeed({ status: task.status, ageMinutes, hoursLogged: totalHours });
+  return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
 // 3. DUPLICATE_UPLOAD: Same fileHash uploaded on a different task.
@@ -67,6 +77,64 @@ async function checkDuplicateUpload(taskId, fileHash) {
     severity: "HIGH",
     message: `Duplicate evidence file detected (matches task #${duplicate.taskId})`,
   });
+}
+
+// 5. BULK_CLOSURE: the same person moved 3+ tasks to DONE within 10 minutes.
+// Uses the activity feed ("moved to DONE" entries written by the task route).
+async function checkBulkClosure(taskId, actorName) {
+  const since = new Date(Date.now() - BULK_WINDOW_MINUTES * 60 * 1000);
+  const recent = await prisma.activityLog.count({
+    where: { actorName, action: "moved to DONE", createdAt: { gte: since } },
+  });
+  const finding = ruleBulkClosure({ actorName, closedInWindow: recent });
+  return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
+}
+
+// Background job run after an upload: perceptual hash, near-duplicate check, EXIF check.
+// Runs through services/jobQueue.js so the upload response is not delayed.
+async function verifyEvidenceFile(evidenceId, buffer, mimetype) {
+  const evidence = await prisma.evidenceFile.findUnique({
+    where: { id: evidenceId },
+    include: { task: { select: { id: true, createdAt: true, project: { select: { teamId: true } } } } },
+  });
+  if (!evidence) return;
+
+  const isImage = (mimetype || "").startsWith("image/");
+  const phash = isImage ? await perceptualHash(buffer) : null;
+  const exifTakenAt = isImage ? readExifDate(buffer) : null;
+
+  await prisma.evidenceFile.update({
+    where: { id: evidenceId },
+    data: { perceptualHash: phash, exifTakenAt, verifiedAt: new Date() },
+  });
+
+  // Near-duplicate: a similar-looking image already used on ANOTHER task of the same team.
+  if (phash) {
+    const candidates = await prisma.evidenceFile.findMany({
+      where: {
+        taskId: { not: evidence.taskId },
+        perceptualHash: { not: null },
+        task: { project: { teamId: evidence.task.project.teamId } },
+      },
+      select: { taskId: true, perceptualHash: true },
+    });
+    const match = candidates.find((c) => isNearDuplicate(phash, c.perceptualHash));
+    if (match) {
+      const distance = hammingDistance(phash, match.perceptualHash);
+      await createAnomalyIfNew({
+        taskId: evidence.taskId,
+        type: "DUPLICATE_UPLOAD",
+        severity: "HIGH",
+        score: 85,
+        message: `Image looks the same as evidence on task #${match.taskId} (perceptual distance ${distance}/64)`,
+        details: { matchedTaskId: match.taskId, distance, threshold: 6 },
+      });
+    }
+  }
+
+  // EXIF date earlier than the task itself.
+  const finding = evaluateEvidenceTime({ exifTakenAt, taskCreatedAt: evidence.task.createdAt });
+  if (finding) await createAnomalyIfNew({ taskId: evidence.taskId, ...finding });
 }
 
 // 4. IDLE_MEMBER: Member with open tasks and zero activity in the last 7 days.
@@ -125,6 +193,9 @@ async function autoResolveOnUpload(taskId) {
 }
 
 module.exports = {
+  createAnomalyIfNew,
+  checkBulkClosure,
+  verifyEvidenceFile,
   checkNoEvidence,
   checkSpeedAnomaly,
   checkDuplicateUpload,

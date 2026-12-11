@@ -27,6 +27,7 @@ import {
 } from "recharts";
 
 import api from "@/lib/api";
+import { getToken } from "@/lib/auth";
 import { useFetch } from "@/lib/useFetch";
 import { cn } from "@/lib/utils";
 import { hoursColor, SEVERITY_META } from "@/lib/ui";
@@ -49,6 +50,7 @@ import { io as createSocket } from "socket.io-client";
 import TeamsSection from "@/components/dashboard/TeamsSection";
 import SkillsCard from "@/components/dashboard/SkillsCard";
 import SecurityCard from "@/components/dashboard/SecurityCard";
+import GithubCard from "@/components/dashboard/GithubCard";
 import { SpatialCard } from "@/components/ui/spatial";
 import { AnimatedNumber, Sparkline } from "@/components/charts/charts";
 
@@ -76,7 +78,7 @@ export default function SupervisorDashboard({ user }) {
 
   useEffect(() => {
     const baseUrl = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001/api").replace(/\/api\/?$/, "");
-    const socket = createSocket(baseUrl);
+    const socket = createSocket(baseUrl, { auth: { token: getToken() } });
     socket.on("activity:new", (ev) => {
       setLiveEvents((prev) => [ev, ...prev.filter((p) => p.id !== ev.id)].slice(0, 15));
     });
@@ -143,6 +145,7 @@ export default function SupervisorDashboard({ user }) {
       {/* ---- Skills & Security ---- */}
       <SkillsCard />
       <SecurityCard user={user} />
+      <GithubCard user={user} />
 
       {/* ---- Teams ---- */}
       <TeamsSection canCreate={["SUPERVISOR", "ADMIN"].includes(user.role)} />

@@ -1,17 +1,25 @@
 // Auth routes: signup + login. Issues JWTs signed with { id, role }.
 const express = require("express");
+const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const prisma = require("../prisma/client");
 const { JWT_SECRET, requireAuth } = require("../middleware/auth");
 const { sendOtpEmail } = require("../utils/mailer");
+const { rateLimit } = require("../middleware/rateLimit");
 
 const router = express.Router();
 
-const VALID_ROLES = ["ADMIN", "SUPERVISOR", "MEMBER"];
+// Roles a person may pick for themselves at signup. ADMIN is never self-service:
+// an admin must be created by the seed script or directly in the database.
+const SELF_SERVICE_ROLES = ["SUPERVISOR", "MEMBER"];
 
+// Max 10 attempts per 15 minutes per IP on routes that send or check codes/passwords.
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10 });
+
+// crypto.randomInt is cryptographically secure (Math.random is predictable).
 function generateOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 // Create a signed token that lasts 7 days.
@@ -26,7 +34,7 @@ function safeUser(user) {
 }
 
 // POST /api/auth/send-otp
-router.post("/send-otp", async (req, res) => {
+router.post("/send-otp", authLimiter, async (req, res) => {
   try {
     const { email, purpose = "SIGNUP" } = req.body;
     if (!email) {
@@ -55,7 +63,7 @@ router.post("/send-otp", async (req, res) => {
 });
 
 // POST /api/auth/signup
-router.post("/signup", async (req, res) => {
+router.post("/signup", authLimiter, async (req, res) => {
   try {
     const { name, email, password, role, otp } = req.body;
 
@@ -70,8 +78,14 @@ router.post("/signup", async (req, res) => {
       return res.status(400).json({ error: "Invalid or expired OTP" });
     }
 
-    // Default to MEMBER; only accept a valid role if one was provided.
-    const finalRole = role && VALID_ROLES.includes(role) ? role : "MEMBER";
+    // Default to MEMBER. Asking for ADMIN (or anything unknown) is refused.
+    let finalRole = "MEMBER";
+    if (role) {
+      if (!SELF_SERVICE_ROLES.includes(role)) {
+        return res.status(403).json({ error: "That role cannot be chosen at signup" });
+      }
+      finalRole = role;
+    }
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -94,7 +108,7 @@ router.post("/signup", async (req, res) => {
 });
 
 // POST /api/auth/forgot-password
-router.post("/forgot-password", async (req, res) => {
+router.post("/forgot-password", authLimiter, async (req, res) => {
   try {
     const { email } = req.body;
     if (!email) {
@@ -123,7 +137,7 @@ router.post("/forgot-password", async (req, res) => {
 });
 
 // POST /api/auth/reset-password
-router.post("/reset-password", async (req, res) => {
+router.post("/reset-password", authLimiter, async (req, res) => {
   try {
     const { email, otp, newPassword } = req.body;
     if (!email || !otp || !newPassword) {
@@ -152,7 +166,7 @@ router.post("/reset-password", async (req, res) => {
 });
 
 // POST /api/auth/login (supports optional 2FA email OTP)
-router.post("/login", async (req, res) => {
+router.post("/login", authLimiter, async (req, res) => {
   try {
     const { email, password, otp } = req.body;
 
@@ -234,7 +248,7 @@ router.post("/google", async (req, res) => {
 
     let user = await prisma.user.findUnique({ where: { email: payload.email } });
     if (!user) {
-      const randomPass = await bcrypt.hash(Math.random().toString(36) + Date.now(), 10);
+      const randomPass = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
       user = await prisma.user.create({
         data: {
           name: payload.name || payload.email.split("@")[0],

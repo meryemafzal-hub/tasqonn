@@ -2,6 +2,7 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
+const { canAccessTeam, canSuperviseTeam } = require("../services/access");
 
 const router = express.Router();
 
@@ -68,6 +69,9 @@ router.get("/:id", async (req, res) => {
     if (!team) {
       return res.status(404).json({ error: "Team not found" });
     }
+    if (!(await canAccessTeam(req.user, team.id))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
     res.json(team);
   } catch (err) {
     console.error("get team error:", err);
@@ -83,6 +87,9 @@ router.post("/:id/members", requireRole("SUPERVISOR", "ADMIN"), async (req, res)
 
     if (!userId) {
       return res.status(400).json({ error: "userId is required" });
+    }
+    if (!(await canSuperviseTeam(req.user, teamId))) {
+      return res.status(403).json({ error: "Only a supervisor of this team can add members" });
     }
     const finalRole = roleInTeam === "SUPERVISOR" ? "SUPERVISOR" : "MEMBER";
 

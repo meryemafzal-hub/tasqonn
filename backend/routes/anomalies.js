@@ -2,8 +2,17 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
-const { supervisedTeamIds } = require("../services/access");
+const {
+  supervisedTeamIds,
+  canAccessTeam,
+  canSuperviseTeam,
+  getProjectTeamId,
+} = require("../services/access");
 const { checkIdleMembers } = require("../services/anomalyService");
+const { appendAudit } = require("../services/audit");
+
+// Supervisor verdict on a flag; used to measure precision on real pilot data.
+const VALID_RESOLUTIONS = ["TRUE_POSITIVE", "FALSE_POSITIVE"];
 
 const router = express.Router();
 
@@ -24,6 +33,11 @@ router.get("/", async (req, res) => {
     // Scope: a single project, or everything under the user's supervised teams.
     let scopeFilter;
     if (projectId) {
+      const teamId = await getProjectTeamId(projectId);
+      if (teamId === null) return res.status(404).json({ error: "Project not found" });
+      if (!(await canAccessTeam(req.user, teamId))) {
+        return res.status(403).json({ error: "Forbidden: not your team" });
+      }
       scopeFilter = { task: { projectId } };
     } else {
       const teamIds = await supervisedTeamIds(req.user.id);
@@ -87,9 +101,28 @@ router.get("/mine", async (req, res) => {
 // PATCH /api/anomalies/:id/resolve → supervisor marks an anomaly resolved.
 router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {
-    const updated = await prisma.anomalyLog.update({
+    const anomaly = await prisma.anomalyLog.findUnique({
       where: { id: Number(req.params.id) },
-      data: { resolved: true },
+      include: { task: { select: { project: { select: { teamId: true } } } } },
+    });
+    if (!anomaly) return res.status(404).json({ error: "Anomaly not found" });
+    if (!(await canSuperviseTeam(req.user, anomaly.task.project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
+
+    const resolution = VALID_RESOLUTIONS.includes(req.body && req.body.resolution)
+      ? req.body.resolution
+      : null;
+    const updated = await prisma.anomalyLog.update({
+      where: { id: anomaly.id },
+      data: { resolved: true, resolution },
+    });
+    await appendAudit({
+      actorId: req.user.id,
+      action: "anomaly.resolved",
+      entity: "AnomalyLog",
+      entityId: anomaly.id,
+      payload: { resolution },
     });
     res.json(updated);
   } catch (err) {
@@ -105,7 +138,16 @@ router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res
 router.post("/scan-idle", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {
     const flagged = await checkIdleMembers();
-    res.json({ flaggedCount: flagged.length, anomalies: flagged });
+
+    // The scan covers every team, but only report back the ones this user supervises.
+    const teamIds = await supervisedTeamIds(req.user.id);
+    const mine = await prisma.anomalyLog.findMany({
+      where: {
+        id: { in: flagged.map((a) => a.id) },
+        ...(req.user.role === "ADMIN" ? {} : { task: { project: { teamId: { in: teamIds } } } }),
+      },
+    });
+    res.json({ flaggedCount: mine.length, anomalies: mine });
   } catch (err) {
     console.error("scan-idle error:", err);
     res.status(500).json({ error: "Failed to run idle scan" });

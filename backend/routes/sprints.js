@@ -1,6 +1,22 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
+const {
+  canAccessTeam,
+  canSuperviseTeam,
+  accessibleTeamIds,
+  getProjectTeamId,
+  getTaskWithTeam,
+} = require("../services/access");
+
+// Team that owns a sprint, or null if the sprint does not exist.
+async function getSprintTeamId(sprintId) {
+  const sprint = await prisma.sprint.findUnique({
+    where: { id: sprintId },
+    select: { project: { select: { teamId: true } } },
+  });
+  return sprint ? sprint.project.teamId : null;
+}
 
 const router = express.Router();
 router.use(requireAuth);
@@ -9,8 +25,20 @@ router.use(requireAuth);
 router.get("/", async (req, res) => {
   try {
     const projectId = req.query.projectId ? Number(req.query.projectId) : undefined;
+    let where;
+    if (projectId) {
+      const teamId = await getProjectTeamId(projectId);
+      if (teamId === null) return res.status(404).json({ error: "Project not found" });
+      if (!(await canAccessTeam(req.user, teamId))) {
+        return res.status(403).json({ error: "Forbidden: not your team" });
+      }
+      where = { projectId };
+    } else {
+      const teamIds = await accessibleTeamIds(req.user);
+      where = teamIds ? { project: { teamId: { in: teamIds } } } : undefined;
+    }
     const sprints = await prisma.sprint.findMany({
-      where: projectId ? { projectId } : undefined,
+      where,
       include: {
         tasks: {
           include: { assignedTo: { select: { id: true, name: true } } },
@@ -33,6 +61,11 @@ router.post("/", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
     if (!name || !projectId || !startDate || !endDate) {
       return res.status(400).json({ error: "name, projectId, startDate and endDate are required" });
     }
+    const teamId = await getProjectTeamId(Number(projectId));
+    if (teamId === null) return res.status(404).json({ error: "Project not found" });
+    if (!(await canSuperviseTeam(req.user, teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
     const sprint = await prisma.sprint.create({
       data: {
         name,
@@ -54,6 +87,11 @@ router.post("/", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
 router.patch("/:id", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
   try {
     const { name, goal, status, startDate, endDate } = req.body;
+    const teamId = await getSprintTeamId(Number(req.params.id));
+    if (teamId === null) return res.status(404).json({ error: "Sprint not found" });
+    if (!(await canSuperviseTeam(req.user, teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
     const updated = await prisma.sprint.update({
       where: { id: Number(req.params.id) },
       data: {
@@ -79,6 +117,17 @@ router.patch("/:id/assign-task", requireRole("ADMIN", "SUPERVISOR"), async (req,
     if (!taskId) return res.status(400).json({ error: "taskId is required" });
     const sprintId = req.params.id === "backlog" ? null : Number(req.params.id);
 
+    // The task must be in a team the user supervises, and the sprint in that same team.
+    const found = await getTaskWithTeam(Number(taskId));
+    if (!found) return res.status(404).json({ error: "Task or sprint not found" });
+    const taskTeamId = found.project.teamId;
+    if (!(await canSuperviseTeam(req.user, taskTeamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
+    if (sprintId !== null && (await getSprintTeamId(sprintId)) !== taskTeamId) {
+      return res.status(400).json({ error: "Sprint belongs to a different team" });
+    }
+
     const task = await prisma.task.update({
       where: { id: Number(taskId) },
       data: { sprintId },
@@ -99,6 +148,10 @@ router.get("/:id/burndown", async (req, res) => {
       include: { tasks: true },
     });
     if (!sprint) return res.status(404).json({ error: "Sprint not found" });
+    const teamId = await getSprintTeamId(sprint.id);
+    if (!(await canAccessTeam(req.user, teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
 
     const totalPoints = sprint.tasks.reduce((sum, t) => sum + (t.storyPoints || 1), 0);
     const start = new Date(sprint.startDate);

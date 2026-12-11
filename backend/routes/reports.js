@@ -3,6 +3,7 @@ const PDFDocument = require("pdfkit");
 const { stringify } = require("csv-stringify/sync");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
+const { canAccessTeam } = require("../services/access");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -30,6 +31,9 @@ router.get("/project/:projectId/csv", async (req, res) => {
   try {
     const project = await loadProjectReportData(Number(req.params.projectId));
     if (!project) return res.status(404).json({ error: "Project not found" });
+    if (!(await canAccessTeam(req.user, project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
 
     const rows = project.tasks.map((t) => {
       const hours = t.timeLogs.reduce((s, l) => s + l.hours, 0);
@@ -61,6 +65,9 @@ router.get("/project/:projectId/pdf", async (req, res) => {
   try {
     const project = await loadProjectReportData(Number(req.params.projectId));
     if (!project) return res.status(404).json({ error: "Project not found" });
+    if (!(await canAccessTeam(req.user, project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
 
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename="project-${project.id}-report.pdf"`);

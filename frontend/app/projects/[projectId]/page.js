@@ -23,6 +23,7 @@ import TaskCard from "@/components/kanban/TaskCard";
 import NewTaskDialog from "@/components/kanban/NewTaskDialog";
 import TaskDetailDialog from "@/components/kanban/TaskDetailDialog";
 import SprintPanel from "@/components/kanban/SprintPanel";
+import IntegrityPanel from "@/components/kanban/IntegrityPanel";
 import { Download } from "lucide-react";
 
 const STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
@@ -243,10 +244,21 @@ export default function ProjectBoardPage({ params }) {
           >
             Sprints & Burndown
           </Button>
+          {isTeamSupervisor && (
+            <Button
+              size="sm"
+              variant={activeTab === "integrity" ? "default" : "ghost"}
+              onClick={() => setActiveTab("integrity")}
+            >
+              Risk &amp; Integrity
+            </Button>
+          )}
         </div>
       </div>
 
-      {activeTab === "sprints" ? (
+      {activeTab === "integrity" && isTeamSupervisor ? (
+        <IntegrityPanel project={project} onProjectChanged={fetchAll} />
+      ) : activeTab === "sprints" ? (
         <SprintPanel
           projectId={project.id}
           tasks={tasks}

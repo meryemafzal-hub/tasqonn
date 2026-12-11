@@ -5,14 +5,15 @@ import { ArrowRight, Lock } from "lucide-react";
 import { HeroMockup } from "@/components/landing/hero-mockup";
 import { ButtonLink } from "@/components/ui/landing-button";
 import { SpatialCard } from "@/components/ui/spatial";
-import { AnimatedNumber, Sparkline } from "@/components/charts/charts";
+import { AnimatedNumber } from "@/components/charts/charts";
 
 const ease = [0.22, 1, 0.36, 1];
 
+// Facts about what the product does (not usage statistics).
 const stats = [
-  { value: 12480, suffix: "", label: "Proofs verified", data: [4, 6, 5, 8, 7, 10, 12, 11, 14], color: "#34d399" },
-  { value: 96, suffix: "%", label: "Ghost tasks caught", data: [40, 52, 61, 66, 72, 80, 88, 93, 96], color: "#7aa2f7" },
-  { value: 100, suffix: "%", label: "Evidence verified", data: [6, 9, 12, 15, 19, 24, 29, 33, 38], color: "#c0a36e" },
+  { value: 10, suffix: "", label: "Detection rules" },
+  { value: 64, suffix: "-bit", label: "Image fingerprints" },
+  { value: 256, suffix: "-bit", label: "Hash-chained audit log" },
 ];
 
 const reveal = (delay) => ({
@@ -46,8 +47,9 @@ export function Hero() {
             {...reveal(0.18)}
             className="mt-5 max-w-xl text-[15.5px] leading-relaxed text-slate-400 sm:text-[16.5px]"
           >
-            TasqOn brings objective accountability to team deliverables. Tasks cannot be moved to
-            &ldquo;Done&rdquo; without attached commits, screenshots, or documents verified by supervisors.
+            TasqOn brings objective accountability to team deliverables. Completed work is checked against
+            evidence, GitHub activity and image fingerprints, and anything suspicious is flagged with the reason.
+            Projects can also require evidence before a task may be marked &ldquo;Done&rdquo;.
           </motion.p>
 
           <motion.div {...reveal(0.28)} className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -69,7 +71,6 @@ export function Hero() {
                   className="font-mono text-base font-semibold text-white sm:text-lg"
                 />
                 <p className="mt-0.5 text-[10.5px] leading-tight text-slate-500 sm:text-[11px]">{stat.label}</p>
-                <Sparkline data={stat.data} color={stat.color} className="mt-2 h-7" height={28} />
               </SpatialCard>
             ))}
           </motion.div>

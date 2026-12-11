@@ -15,6 +15,7 @@ import ErrorState from "@/components/ErrorState";
 import TeamsSection from "@/components/dashboard/TeamsSection";
 import SkillsCard from "@/components/dashboard/SkillsCard";
 import SecurityCard from "@/components/dashboard/SecurityCard";
+import GithubCard from "@/components/dashboard/GithubCard";
 import { SpatialCard } from "@/components/ui/spatial";
 import { AnimatedNumber, Sparkline } from "@/components/charts/charts";
 
@@ -208,6 +209,7 @@ export default function MemberDashboard({ user }) {
       {/* ---- Skills & Security ---- */}
       <SkillsCard />
       <SecurityCard user={user} />
+      <GithubCard user={user} />
 
       {/* ---- Teams ---- */}
       <TeamsSection canCreate={false} />

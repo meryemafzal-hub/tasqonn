@@ -1,0 +1,70 @@
+# FYP upgrade: what changed and why
+
+Written after the teachers' review ("equivalent to a basic semester project"). Work is on two branches: `week1-security-fixes` (security) and `fyp-upgrade` (research features, built on top of the first).
+
+**Nothing below has been run against the real database.** The backend files were syntax-checked, linted for undefined names, and the pure logic is covered by 28 unit tests, but Prisma's engine could not be downloaded in the build environment, so no route was exercised end to end. Test everything (see the checklist at the end) before merging.
+
+## 1. Security fixes (branch `week1-security-fixes`)
+
+| Problem found | Fix |
+|---|---|
+| Real database password and JWT secret committed in `backend/env.txt` | File is now a template; **rotate both** (old values stay in git history) |
+| Hardcoded fallback JWT secret | Server refuses to start without a `JWT_SECRET` of 32+ characters |
+| Anyone could sign up as ADMIN | ADMIN cannot be requested at signup; the signup page no longer offers it |
+| OTPs from `Math.random()` | `crypto.randomInt`; Google-login placeholder password from `crypto.randomBytes` |
+| No rate limiting on login / OTP / reset | In-memory limiter, 10 attempts per 15 minutes per IP (`middleware/rateLimit.js`) |
+| `/uploads` served evidence publicly | Static route removed; files only via `/api/evidence/:id/file` with team check |
+| Most routes ignored team membership | Team-scoped checks on projects, teams, tasks, time logs, evidence, anomalies, sprints, reports, skills (`services/access.js`) |
+| A supervisor could approve evidence on any team, or their own | Review limited to the task's team supervisors; own uploads cannot be reviewed |
+| Socket.io broadcast every team's activity to everyone | Sockets need a token and join per-team rooms |
+| CORS open to every origin | `CORS_ORIGIN` allow-list |
+| User search could list every account | Search term of 2+ characters required |
+
+## 2. Research features (branch `fyp-upgrade`)
+
+**Verification**
+- **GitHub integration** (`services/githubVerification.js`, `routes/github.js`): signed webhooks (HMAC-SHA256, constant-time compare) store pull requests and CI results; a PR is tied to a task by `TASK-<id>` in its title or branch. Flags: `GITHUB_AUTHOR_MISMATCH`, `GITHUB_PR_NOT_MERGED`, `GITHUB_CI_FAILING`, `GITHUB_TRIVIAL_DIFF`. Flags close automatically when the situation changes (for example the PR is merged later). Tasks with no linked PR are not judged, so non-code work is not penalised.
+- **Perceptual hashing** (`services/evidenceAnalysis.js`): 64-bit dHash plus Hamming distance (threshold 6) catches a re-saved or resized screenshot reused on another task of the same team. Image decoding needs the optional `jimp` package (see "Open items"); without it only the SHA-256 check runs.
+- **EXIF check**: a small dependency-free JPEG parser reads the date taken; a photo more than a day older than its task raises `EVIDENCE_PREDATES_TASK`.
+- **`BULK_CLOSURE`**: 3+ tasks moved to DONE by one person within 10 minutes.
+- **Optional enforcement**: per-project switch that blocks DONE until evidence exists (the landing page used to claim this; now it is real and optional).
+
+**Scoring and explanation** (`services/riskScoring.js`, `routes/risk.js`)
+- Task risk: open flags combined with a noisy-OR (one flag keeps its score, more flags raise it, never above 100).
+- Member risk: five features (round-number hours, bursty logging, completed tasks without evidence, hours per evidence file, flags per completed task), scored against fixed caps and, in teams of 4+, against teammates with z-scores and the IQR fence. Team workload skew is the Gini coefficient. Every score comes with plain-language reasons. Shown to supervisors in the project's **Risk & Integrity** tab.
+- Flags now store `score` and `details` (the numbers behind the message).
+- No machine-learning model was added. Isolation forest / logistic regression remain optional future work, and would need labelled pilot data first.
+
+**Engineering rigor**
+- **Hash-chained audit log** (`services/audit.js`): every entry stores the hash of the previous one; `GET /api/audit/verify` (ADMIN) reports the first tampered row. Records uploads, reviews, status changes, flags, GitHub events.
+- **Background jobs** (`services/jobQueue.js`): perceptual hashing, EXIF and GitHub checks run after the HTTP response. It is an in-process queue (lost on restart), which is fine for this scale and should be described as such.
+- **Rules as pure functions** (`services/rules.js`) shared by the app and the evaluation harness.
+- **Tests and CI**: 28 unit tests (`npm test`, Node's built-in runner) and `.github/workflows/ci.yml` (syntax check, tests, harness run).
+
+**Evaluation**
+- `backend/eval/run.js` (`npm run eval`): injected-anomaly experiment, 30 runs x 300 tasks, four fraud types, compared with the original rules and a commit-count baseline. Output in `docs/EVALUATION_RESULTS.md`. In this simulation the proposed rules reached recall about 0.86 (any rule) / 0.68 (score >= 50) against 0.43 for the original rules, with precision around 0.4 to 0.46. **These are simulated results from our own assumptions** and the file says so; the circularity is explained there. Ghost hours is the weak spot at task level.
+- `docs/EVALUATION_PROTOCOL.md`: pilot design, injected-anomaly sessions, baselines, peer-rating agreement, SUS.
+- Supervisors can now mark a resolved flag `TRUE_POSITIVE` / `FALSE_POSITIVE` (API field `resolution`), and `eval/pilot-report.js` turns those verdicts into per-rule precision.
+
+## 3. Honesty fixes
+- Landing page: removed the invented testimonials, company names and statistics; replaced the hero numbers with facts about the product; replaced the false "tasks cannot be moved to Done without evidence" claim with an accurate one. New section `components/landing/integrity.jsx` lists what is actually checked.
+- `README.md` and `CLAUDE.md` rewritten to match the code (PostgreSQL, sprints, skills, reports, 2FA are all present). `docs/TasqOn_FYP_Part1_Report.md` is the submitted Part 1 report and was left as it was; it still describes the SQLite MVP.
+
+## 4. Open items and things to know
+1. **`jimp` was not installed.** An automatic safety check blocked the install, so I did not retry it. Without it perceptual hashing silently does nothing. To enable: `cd backend && npm install jimp` (pure JavaScript). Your `CLAUDE.md` rule says to ask before adding dependencies, so this is your decision.
+2. **Schema changes** (all additive): new columns on User, Project, EvidenceFile, AnomalyLog; new tables `GithubPullRequest` and `AuditLog`; new `AnomalyType` values. Apply with `npx prisma db push`.
+3. **Not done:** the real pilot (needs people and three weeks); a member-level evaluation in the harness; burndown still uses `updatedAt` as completion time; Cloudinary files are still public to anyone with the URL (needs authenticated delivery); the frontend was parse-checked only, not built or opened in a browser; `eval/pilot-report.js` is untested; no new demo data in `seed.js`.
+4. **Rotate the Supabase password and `JWT_SECRET`.**
+5. A Python service was not needed; everything runs in Node, so the stack is unchanged apart from the optional `jimp`.
+
+## 5. Test checklist before merging
+1. `cd backend && cp env.txt .env`, fill in values, `npx prisma db push`, `npm run seed`, `npm run dev`. Server must start; remove `JWT_SECRET` and it must refuse.
+2. Sign up: Member and Supervisor work; sending `role: "ADMIN"` returns 403.
+3. As a Member of one team, try opening another team's project, task, evidence file: expect 403.
+4. Upload evidence as the assignee; as a supervisor of another team try to approve it: 403. As the right supervisor: 200; approve your own upload: 403.
+5. Project settings: set `owner/repo`, copy the secret; send a test delivery from GitHub (or `curl` with an HMAC signature); a bad signature must return 401.
+6. Open a PR titled `TASK-<id> ...` by someone else, move the task to DONE: expect `GITHUB_AUTHOR_MISMATCH` after a moment.
+7. Move 3 tasks to DONE within 10 minutes: `BULK_CLOSURE`.
+8. `GET /api/audit/verify` as ADMIN returns `valid: true`; edit one audit row in the database and it must report the broken id.
+9. Open the **Risk & Integrity** tab as a supervisor; the dashboard shows the GitHub username card.
+10. `cd backend && npm test && npm run eval`.

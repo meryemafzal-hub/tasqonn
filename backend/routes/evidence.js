@@ -7,8 +7,16 @@ const fs = require("fs");
 const { v2: cloudinary } = require("cloudinary");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
-const { getTaskWithTeam } = require("../services/access");
-const { autoResolveOnUpload, checkDuplicateUpload } = require("../services/anomalyService");
+const {
+  getTaskWithTeam,
+  canAccessTeam,
+  canSuperviseTeam,
+  accessibleTeamIds,
+} = require("../services/access");
+const { emitActivity } = require("../services/activityFeed");
+const { autoResolveOnUpload, checkDuplicateUpload, verifyEvidenceFile } = require("../services/anomalyService");
+const { enqueue } = require("../services/jobQueue");
+const { appendAudit } = require("../services/audit");
 
 const router = express.Router();
 
@@ -82,6 +90,17 @@ router.post("/", upload.single("file"), async (req, res) => {
     await autoResolveOnUpload(Number(taskId));
     await checkDuplicateUpload(Number(taskId), fileHash);
 
+    // Slower checks (perceptual hash, EXIF) run in the background after we reply.
+    const { buffer, mimetype } = req.file;
+    enqueue("verify-evidence", () => verifyEvidenceFile(evidence.id, buffer, mimetype));
+    await appendAudit({
+      actorId: req.user.id,
+      action: "evidence.uploaded",
+      entity: "EvidenceFile",
+      entityId: evidence.id,
+      payload: { taskId: Number(taskId), fileHash, fileType: finalType },
+    });
+
     const activity = await prisma.activityLog.create({
       data: {
         taskId: Number(taskId),
@@ -92,8 +111,7 @@ router.post("/", upload.single("file"), async (req, res) => {
       },
     });
 
-    const io = req.app.get("io");
-    if (io) io.emit("activity:new", activity);
+    await emitActivity(req.app.get("io"), activity);
 
     res.status(201).json(evidence);
   } catch (err) {
@@ -106,8 +124,22 @@ router.post("/", upload.single("file"), async (req, res) => {
 router.get("/", async (req, res) => {
   try {
     const taskId = req.query.taskId ? Number(req.query.taskId) : undefined;
+    // One task: the user must belong to its team. No task: only evidence of the user's teams.
+    const where = {};
+    if (taskId) {
+      const task = await getTaskWithTeam(taskId);
+      if (!task) return res.status(404).json({ error: "Task not found" });
+      if (!(await canAccessTeam(req.user, task.project.teamId))) {
+        return res.status(403).json({ error: "Forbidden: not your team" });
+      }
+      where.taskId = taskId;
+    } else {
+      const teamIds = await accessibleTeamIds(req.user);
+      if (teamIds) where.task = { project: { teamId: { in: teamIds } } };
+    }
+
     const files = await prisma.evidenceFile.findMany({
-      where: taskId ? { taskId } : undefined,
+      where,
       include: { uploadedBy: { select: { id: true, name: true } } },
       orderBy: { uploadedAt: "desc" },
     });
@@ -118,49 +150,76 @@ router.get("/", async (req, res) => {
   }
 });
 
-// PATCH /api/evidence/:id/approve -> supervisor marks evidence APPROVED.
-router.patch("/:id/approve", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+// Load evidence + its team, or send the error response and return null.
+async function loadEvidenceForUser(req, res, { requireSupervisor }) {
+  const evidence = await prisma.evidenceFile.findUnique({
+    where: { id: Number(req.params.id) },
+    include: { task: { select: { project: { select: { teamId: true } } } } },
+  });
+  if (!evidence) {
+    res.status(404).json({ error: "Evidence not found" });
+    return null;
+  }
+  const teamId = evidence.task.project.teamId;
+  const allowed = requireSupervisor
+    ? await canSuperviseTeam(req.user, teamId)
+    : await canAccessTeam(req.user, teamId);
+  if (!allowed) {
+    res.status(403).json({ error: "Forbidden: not your team" });
+    return null;
+  }
+  return evidence;
+}
+
+// Approve or reject evidence. Only a supervisor of the task's team may review,
+// and nobody may review evidence they uploaded themselves.
+async function reviewEvidence(req, res, newStatus) {
   try {
+    const evidence = await loadEvidenceForUser(req, res, { requireSupervisor: true });
+    if (!evidence) return;
+    if (evidence.uploadedById === req.user.id) {
+      return res.status(403).json({ error: "You cannot review your own evidence" });
+    }
     const updated = await prisma.evidenceFile.update({
-      where: { id: Number(req.params.id) },
-      data: { status: "APPROVED" },
+      where: { id: evidence.id },
+      data: { status: newStatus },
+    });
+    await appendAudit({
+      actorId: req.user.id,
+      action: `evidence.${newStatus.toLowerCase()}`,
+      entity: "EvidenceFile",
+      entityId: evidence.id,
+      payload: { taskId: evidence.taskId, previousStatus: evidence.status },
     });
     res.json(updated);
   } catch (err) {
-    if (err.code === "P2025") return res.status(404).json({ error: "Evidence not found" });
-    console.error("approve evidence error:", err);
-    res.status(500).json({ error: "Failed to approve evidence" });
+    console.error("review evidence error:", err);
+    res.status(500).json({ error: "Failed to update evidence" });
   }
-});
+}
+
+// PATCH /api/evidence/:id/approve -> supervisor marks evidence APPROVED.
+router.patch("/:id/approve", requireRole("SUPERVISOR", "ADMIN"), (req, res) =>
+  reviewEvidence(req, res, "APPROVED")
+);
 
 // PATCH /api/evidence/:id/reject -> supervisor marks evidence REJECTED.
-router.patch("/:id/reject", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
-  try {
-    const updated = await prisma.evidenceFile.update({
-      where: { id: Number(req.params.id) },
-      data: { status: "REJECTED" },
-    });
-    res.json(updated);
-  } catch (err) {
-    if (err.code === "P2025") return res.status(404).json({ error: "Evidence not found" });
-    console.error("reject evidence error:", err);
-    res.status(500).json({ error: "Failed to reject evidence" });
-  }
-});
+router.patch("/:id/reject", requireRole("SUPERVISOR", "ADMIN"), (req, res) =>
+  reviewEvidence(req, res, "REJECTED")
+);
 
 // GET /api/evidence/:id/file -> redirect to Cloudinary URL or stream from local disk.
 router.get("/:id/file", async (req, res) => {
   try {
-    const evidence = await prisma.evidenceFile.findUnique({
-      where: { id: Number(req.params.id) },
-    });
-    if (!evidence) return res.status(404).json({ error: "Evidence not found" });
+    const evidence = await loadEvidenceForUser(req, res, { requireSupervisor: false });
+    if (!evidence) return;
 
     if (evidence.filePath.startsWith("http://") || evidence.filePath.startsWith("https://")) {
       return res.redirect(evidence.filePath);
     }
 
-    const absolutePath = path.join(UPLOAD_DIR, evidence.filePath);
+    // basename() keeps the lookup inside the uploads folder.
+    const absolutePath = path.join(UPLOAD_DIR, path.basename(evidence.filePath));
     if (!fs.existsSync(absolutePath)) {
       return res.status(404).json({ error: "File missing on server" });
     }

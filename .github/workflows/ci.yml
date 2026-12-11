@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      # --ignore-scripts: the unit tests need no database, so skip Prisma's engine download.
+      - run: npm ci --ignore-scripts
+      - name: Syntax check every backend file
+        run: find server.js middleware routes services eval -name '*.js' -print0 | xargs -0 -n1 node --check
+      - run: npm test
+      - name: Evaluation harness runs
+        run: npm run eval > /dev/null
