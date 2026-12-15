@@ -6,16 +6,13 @@
 // Precision of a rule = true positives / (true + false positives) among labelled flags.
 // Recall cannot be measured from flags alone; use the injected-anomaly sessions in
 // docs/EVALUATION_PROTOCOL.md, where the team knowingly adds fake evidence.
-//
-// NOTE: written without database access, so it has not been run yet. Run it once against
-// the pilot database and fix any problems before relying on it.
 require("dotenv").config();
 const prisma = require("../prisma/client");
 
 async function main() {
   const flags = await prisma.anomalyLog.findMany({
     where: { resolution: { not: null } },
-    select: { type: true, resolution: true },
+    select: { type: true, resolution: true, appealText: true },
   });
 
   const byType = {};
@@ -35,6 +32,11 @@ async function main() {
     console.log(`| ${type} | ${c.TRUE_POSITIVE} | ${c.FALSE_POSITIVE} | ${(c.TRUE_POSITIVE / n).toFixed(2)} |`);
   }
   console.log(`| ALL | ${tp} | ${fp} | ${tp + fp ? (tp / (tp + fp)).toFixed(2) : "n/a"} |`);
+
+  // How often did the supervisor agree with a member who appealed?
+  const appealed = flags.filter((f) => f.appealText);
+  const accepted = appealed.filter((f) => f.resolution === "FALSE_POSITIVE").length;
+  console.log(`\nAppealed flags with a verdict: ${appealed.length} (${accepted} accepted as false alarms)`);
 
   const unlabelled = await prisma.anomalyLog.count({ where: { resolution: null } });
   console.log(`\nFlags without a verdict yet: ${unlabelled}`);

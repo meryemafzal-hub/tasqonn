@@ -87,3 +87,11 @@ change without re-seeding, run this once in the database:
 UPDATE "Task" SET "completedAt" = "updatedAt" WHERE status = 'DONE' AND "completedAt" IS NULL;
 UPDATE "AnomalyLog" SET score = 85 WHERE type = 'DUPLICATE_UPLOAD' AND score IS NULL;
 ```
+
+## 7. Rejection reasons and flag appeals (branch `rejection-reasons-and-appeals`)
+
+- **Rejection reason:** `PATCH /api/evidence/:id/reject` needs `{ reason }` (5-500 characters). It is stored in `EvidenceFile.rejectionReason` and shown to the member on the task and the dashboard.
+- **Appeal:** `POST /api/anomalies/:id/appeal` with `{ text }`. Only the task's assignee, only while the flag is open, once per flag. It does not close the flag or change its score; the supervisor still decides, and the member sees the outcome.
+- Both are written to the audit log. `eval/pilot-report.js` also reports how many appeals were accepted.
+
+**After pulling:** run `npx prisma db push` (adds `rejectionReason`, `appealText`, `appealedAt`).

@@ -386,6 +386,11 @@ function AnomaliesPanel({ anomalies, onResolve, onScanIdle }) {
                     <p className="truncate text-sm font-medium">{a.task.title}</p>
                     <p className="text-xs text-muted-foreground">{a.task.project.name}</p>
                     <p className="mt-1 truncate text-xs text-muted-foreground">{a.message}</p>
+                    {a.appealText && (
+                      <p className="mt-2 break-words rounded-lg border border-amber-500/25 bg-amber-500/10 p-2 text-xs text-amber-200">
+                        <span className="font-medium">Member&apos;s appeal:</span> {a.appealText}
+                      </p>
+                    )}
                   </div>
                   <Badge variant="outline" className={cn("shrink-0", SEVERITY_META[a.severity])}>{a.severity}</Badge>
                 </div>

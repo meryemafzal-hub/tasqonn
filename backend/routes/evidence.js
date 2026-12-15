@@ -21,6 +21,7 @@ const {
   verifyEvidenceFile,
 } = require("../services/anomalyService");
 const { cleanCommitLink } = require("../services/evidenceRules");
+const { cleanExplanation, LENGTH_RULE } = require("../services/reviewText");
 const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
 
@@ -192,6 +193,7 @@ async function loadEvidenceForUser(req, res, { requireSupervisor }) {
 
 // Approve or reject evidence. Only a supervisor of the task's team may review,
 // and nobody may review evidence they uploaded themselves.
+// Rejecting needs { reason }, so the member knows what to fix before uploading again.
 async function reviewEvidence(req, res, newStatus) {
   try {
     const evidence = await loadEvidenceForUser(req, res, { requireSupervisor: true });
@@ -199,16 +201,24 @@ async function reviewEvidence(req, res, newStatus) {
     if (evidence.uploadedById === req.user.id) {
       return res.status(403).json({ error: "You cannot review your own evidence" });
     }
+    const rejectionReason = newStatus === "REJECTED" ? cleanExplanation(req.body?.reason) : null;
+    if (newStatus === "REJECTED" && !rejectionReason) {
+      return res.status(400).json({ error: `Give a reason for the rejection (${LENGTH_RULE})` });
+    }
     const updated = await prisma.evidenceFile.update({
       where: { id: evidence.id },
-      data: { status: newStatus },
+      data: { status: newStatus, rejectionReason },
     });
     await appendAudit({
       actorId: req.user.id,
       action: `evidence.${newStatus.toLowerCase()}`,
       entity: "EvidenceFile",
       entityId: evidence.id,
-      payload: { taskId: evidence.taskId, previousStatus: evidence.status },
+      payload: {
+        taskId: evidence.taskId,
+        previousStatus: evidence.status,
+        ...(rejectionReason && { rejectionReason }),
+      },
     });
     // Rejecting the last valid file leaves a DONE task without evidence, so check again.
     if (newStatus === "REJECTED") await checkNoEvidence(evidence.taskId);
@@ -225,7 +235,7 @@ router.patch("/:id/approve", requireRole("SUPERVISOR", "ADMIN"), (req, res) =>
   reviewEvidence(req, res, "APPROVED")
 );
 
-// PATCH /api/evidence/:id/reject -> supervisor marks evidence REJECTED.
+// PATCH /api/evidence/:id/reject { reason } -> supervisor marks evidence REJECTED.
 router.patch("/:id/reject", requireRole("SUPERVISOR", "ADMIN"), (req, res) =>
   reviewEvidence(req, res, "REJECTED")
 );
