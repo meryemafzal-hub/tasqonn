@@ -6,6 +6,9 @@ const SPEED_MAX_MINUTES = 5;
 const SPEED_MAX_HOURS = 0.25;
 const BULK_WINDOW_MINUTES = 10;
 const BULK_MIN_TASKS = 3;
+const DAILY_LONG_HOURS = 12; // more than this in one day is unusual
+const DAILY_EXTREME_HOURS = 16; // more than this leaves under 8 hours for everything else
+const UNSUPPORTED_MIN_HOURS = 4;
 
 // DONE with no evidence that counts. evidenceCount excludes rejected files;
 // rejectedCount only makes the message clearer.
@@ -33,6 +36,34 @@ function ruleSpeed({ status, ageMinutes, hoursLogged }) {
     score: 70,
     message: `Task completed in ${Math.max(1, Math.round(ageMinutes))}m with ${hoursLogged}h logged`,
     details: { ageMinutes, hoursLogged },
+  };
+}
+
+// One person claims too many hours for a single day, added up over all their tasks.
+function ruleDailyHours({ memberName, workDate, hoursThatDay }) {
+  if (hoursThatDay <= DAILY_LONG_HOURS) return null;
+  const extreme = hoursThatDay > DAILY_EXTREME_HOURS;
+  return {
+    type: "DAILY_HOURS_LIMIT",
+    severity: extreme ? "HIGH" : "MEDIUM",
+    score: extreme ? 80 : 55,
+    message: `${memberName} logged ${hoursThatDay}h for ${workDate}, more than ${extreme ? DAILY_EXTREME_HOURS : DAILY_LONG_HOURS}h in one day`,
+    details: { workDate, hoursThatDay, limit: extreme ? DAILY_EXTREME_HOURS : DAILY_LONG_HOURS },
+  };
+}
+
+// Many hours were claimed on a finished task, but nothing shows the work: no evidence that
+// counts and no GitHub pull request. Having either one is enough, so non-code work is not
+// punished for having no pull request.
+function ruleUnsupportedHours({ status, hoursLogged, evidenceCount, pullRequestCount }) {
+  if (status !== "DONE" || hoursLogged < UNSUPPORTED_MIN_HOURS) return null;
+  if (evidenceCount > 0 || pullRequestCount > 0) return null;
+  return {
+    type: "UNSUPPORTED_HOURS",
+    severity: "MEDIUM",
+    score: 45,
+    message: `${hoursLogged}h logged, but there is no evidence and no linked pull request`,
+    details: { hoursLogged, evidenceCount, pullRequestCount, minHours: UNSUPPORTED_MIN_HOURS },
   };
 }
 
@@ -64,6 +95,8 @@ module.exports = {
   ruleNoEvidence,
   ruleSpeed,
   ruleBulkClosure,
+  ruleDailyHours,
+  ruleUnsupportedHours,
   ruleExactDuplicate,
   BULK_WINDOW_MINUTES,
   BULK_MIN_TASKS,

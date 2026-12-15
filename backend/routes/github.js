@@ -9,6 +9,7 @@ const {
   parseCheckSuite,
   verifyTaskGithub,
 } = require("../services/githubVerification");
+const { checkUnsupportedHours } = require("../services/anomalyService");
 const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
 
@@ -107,7 +108,10 @@ router.post("/webhook/:projectId", async (req, res) => {
     });
 
     // Re-check the affected tasks in the background.
-    touchedTaskIds.forEach((id) => enqueue("verify-github", () => verifyTaskGithub(id)));
+    touchedTaskIds.forEach((id) => {
+      enqueue("verify-github", () => verifyTaskGithub(id));
+      enqueue("check-hours", () => checkUnsupportedHours(id));
+    });
 
     res.status(202).json({ received: true });
   } catch (err) {

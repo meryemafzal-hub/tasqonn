@@ -1,6 +1,6 @@
 // Anomaly detection service — pluggable rule registry.
 // Rules: NO_EVIDENCE, SPEED_ANOMALY, DUPLICATE_UPLOAD (exact + near-duplicate image),
-// IDLE_MEMBER, BULK_CLOSURE, EVIDENCE_PREDATES_TASK. GitHub rules live in githubVerification.js.
+// IDLE_MEMBER, BULK_CLOSURE, EVIDENCE_PREDATES_TASK, DAILY_HOURS_LIMIT, UNSUPPORTED_HOURS. GitHub rules live in githubVerification.js.
 const prisma = require("../prisma/client");
 const { appendAudit } = require("./audit");
 const {
@@ -15,6 +15,8 @@ const {
   ruleSpeed,
   ruleBulkClosure,
   ruleExactDuplicate,
+  ruleDailyHours,
+  ruleUnsupportedHours,
   BULK_WINDOW_MINUTES,
 } = require("./rules");
 const { COUNTED_EVIDENCE } = require("./evidenceRules");
@@ -97,6 +99,43 @@ async function checkBulkClosure(taskId, actorName) {
   });
   const finding = ruleBulkClosure({ actorName, closedInWindow: recent });
   return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
+}
+
+// 6. DAILY_HOURS_LIMIT: checked after every time log, over all tasks of that person.
+async function checkDailyHours({ taskId, userId, memberName, workDate }) {
+  const logs = await prisma.timeLog.aggregate({ where: { userId, workDate }, _sum: { hours: true } });
+  const hoursThatDay = Math.round((logs._sum.hours || 0) * 100) / 100;
+  const finding = ruleDailyHours({ memberName, workDate, hoursThatDay });
+  return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
+}
+
+// 7. UNSUPPORTED_HOURS: hours on a DONE task with nothing to show for them.
+// Safe to call after any change: it also closes the flag once evidence or a PR appears.
+async function checkUnsupportedHours(taskId) {
+  const task = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: {
+      status: true,
+      timeLogs: { select: { hours: true } },
+      _count: { select: { evidence: { where: COUNTED_EVIDENCE }, githubPullRequests: true } },
+    },
+  });
+  if (!task) return null;
+
+  const total = task.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+  const finding = ruleUnsupportedHours({
+    status: task.status,
+    hoursLogged: Math.round(total * 100) / 100,
+    evidenceCount: task._count.evidence,
+    pullRequestCount: task._count.githubPullRequests,
+  });
+  if (finding) return createAnomalyIfNew({ taskId, ...finding });
+
+  await prisma.anomalyLog.updateMany({
+    where: { taskId, type: "UNSUPPORTED_HOURS", resolved: false },
+    data: { resolved: true },
+  });
+  return null;
 }
 
 // Background job run after an upload: perceptual hash, near-duplicate check, EXIF check.
@@ -182,7 +221,7 @@ async function checkIdleMembers() {
   return flagged;
 }
 
-const RULE_REGISTRY = [checkNoEvidence, checkSpeedAnomaly];
+const RULE_REGISTRY = [checkNoEvidence, checkSpeedAnomaly, checkUnsupportedHours];
 
 async function runAllRulesForTask(taskId) {
   const results = [];
@@ -207,6 +246,8 @@ module.exports = {
   verifyEvidenceFile,
   checkNoEvidence,
   checkSpeedAnomaly,
+  checkDailyHours,
+  checkUnsupportedHours,
   checkDuplicateUpload,
   checkIdleMembers,
   runAllRulesForTask,

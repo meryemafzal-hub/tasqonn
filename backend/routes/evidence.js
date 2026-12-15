@@ -18,6 +18,7 @@ const {
   autoResolveOnUpload,
   checkDuplicateUpload,
   checkNoEvidence,
+  checkUnsupportedHours,
   verifyEvidenceFile,
 } = require("../services/anomalyService");
 const { cleanCommitLink } = require("../services/evidenceRules");
@@ -106,6 +107,7 @@ router.post("/", upload.single("file"), async (req, res) => {
     });
 
     await autoResolveOnUpload(Number(taskId));
+    await checkUnsupportedHours(Number(taskId));
     await checkDuplicateUpload(Number(taskId), fileHash);
 
     // Slower checks (perceptual hash, EXIF) run in the background after we reply.
@@ -223,6 +225,7 @@ async function reviewEvidence(req, res, newStatus) {
     // Rejecting the last valid file leaves a DONE task without evidence, so check again.
     if (newStatus === "REJECTED") await checkNoEvidence(evidence.taskId);
     else await autoResolveOnUpload(evidence.taskId);
+    await checkUnsupportedHours(evidence.taskId);
     res.json(updated);
   } catch (err) {
     console.error("review evidence error:", err);
