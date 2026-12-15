@@ -161,6 +161,48 @@ function StoryPointsEditor({ taskId, points, canEdit, onSaved }) {
   );
 }
 
+// Small form for a short explanation (a rejection reason or an appeal).
+// onSubmit does the API call; if it throws, the server's message is shown here.
+function ExplanationForm({ label, placeholder, submitLabel, onSubmit, onCancel }) {
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await onSubmit(text.trim());
+    } catch (err) {
+      setError(err?.response?.data?.error || "Couldn't save. Please try again.");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="mt-2.5 grid gap-2">
+      <FormError message={error} />
+      <Textarea
+        aria-label={label}
+        placeholder={placeholder}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        maxLength={500}
+        rows={2}
+        autoFocus
+        className="text-xs"
+      />
+      <div className="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
+        <Button type="submit" size="sm" disabled={saving || text.trim().length < 5}>
+          {saving ? "Saving…" : submitLabel}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export default function TaskDetailDialog({
   task,
   open,
@@ -205,7 +247,8 @@ export default function TaskDetailDialog({
 
   const isAssignee = detail?.assignedTo?.id === currentUser?.id;
   const canLog = isAssignee || isTeamSupervisor;
-  const unresolvedAnomalies = detail?.anomalies?.filter((a) => !a.resolved) || [];
+  // Open flags, plus closed ones that were appealed so the member can see the outcome.
+  const visibleAnomalies = detail?.anomalies?.filter((a) => !a.resolved || a.appealText) || [];
   const totalHours = (detail?.timeLogs || []).reduce((s, l) => s + l.hours, 0);
   const status = detail && STATUS_META[detail.status];
   const priority = detail && PRIORITY_META[detail.priority];
@@ -250,9 +293,8 @@ export default function TaskDetailDialog({
                 </p>
               </section>
 
-              {/* Anomalies — only shown when there are unresolved ones. */}
-              {unresolvedAnomalies.length > 0 && (
-                <AnomaliesSection anomalies={unresolvedAnomalies} isTeamSupervisor={isTeamSupervisor} onResolve={refresh} />
+              {visibleAnomalies.length > 0 && (
+                <AnomaliesSection anomalies={visibleAnomalies} isAssignee={isAssignee} isTeamSupervisor={isTeamSupervisor} onChanged={refresh} />
               )}
 
               <EvidenceSection
@@ -348,8 +390,23 @@ function MetaRow({ icon: Icon, label, children }) {
 }
 
 // ---------- Anomalies ----------
-function AnomaliesSection({ anomalies, isTeamSupervisor, onResolve }) {
+// What the member sees once an appealed flag is closed.
+function appealOutcome(anomaly) {
+  if (anomaly.resolution === "FALSE_POSITIVE") return "Appeal accepted: false alarm";
+  if (anomaly.resolution === "TRUE_POSITIVE") return "Appeal declined: real issue";
+  return "Closed automatically";
+}
+
+function AnomaliesSection({ anomalies, isAssignee, isTeamSupervisor, onChanged }) {
   const [resolvingId, setResolvingId] = useState(null);
+  const [appealingId, setAppealingId] = useState(null);
+
+  async function handleAppeal(id, text) {
+    await api.post(`/anomalies/${id}/appeal`, { text });
+    toast.success("Appeal sent to your supervisor.");
+    setAppealingId(null);
+    onChanged();
+  }
 
   // resolution: "TRUE_POSITIVE" (real issue) or "FALSE_POSITIVE" (false alarm).
   // These labels are the ground truth for the pilot study's precision numbers.
@@ -358,7 +415,7 @@ function AnomaliesSection({ anomalies, isTeamSupervisor, onResolve }) {
     try {
       await api.patch(`/anomalies/${id}/resolve`, { resolution });
       toast.success(resolution === "TRUE_POSITIVE" ? "Closed as a real issue." : "Closed as a false alarm.");
-      onResolve();
+      onChanged();
     } catch (err) {
       toast.error(err?.response?.data?.error || "Couldn't resolve anomaly.");
     } finally {
@@ -368,30 +425,56 @@ function AnomaliesSection({ anomalies, isTeamSupervisor, onResolve }) {
 
   return (
     <section>
-      <SectionLabel>Anomalies · {anomalies.length}</SectionLabel>
+      <SectionLabel>Anomalies · {anomalies.filter((a) => !a.resolved).length} open</SectionLabel>
       <div className="flex flex-col gap-2">
         {anomalies.map((a) => (
-          <div key={a.id} className="flex items-start justify-between gap-3 rounded-xl border border-danger/20 bg-danger/[0.06] p-3">
-            <div className="flex items-start gap-2.5">
-              <motion.span
-                animate={{ scale: [1, 1.3, 1], opacity: [1, 0.6, 1] }}
-                transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-                className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-danger"
-              />
-              <div>
-                <p className="text-sm font-medium">{a.message}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">{a.type} · {a.severity} · {fmtDate(a.detectedAt)}</p>
+          <div key={a.id} className={cn("rounded-xl border p-3", a.resolved ? "border-border bg-foreground/[0.02]" : "border-danger/20 bg-danger/[0.06]")}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                {a.resolved ? (
+                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-muted-foreground" />
+                ) : (
+                  <motion.span
+                    animate={{ scale: [1, 1.3, 1], opacity: [1, 0.6, 1] }}
+                    transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                    className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-danger"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{a.message}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{a.type} · {a.severity} · {fmtDate(a.detectedAt)}</p>
+                  {a.appealText && (
+                    <p className="mt-1.5 break-words text-xs text-amber-200">
+                      <span className="font-medium">{isAssignee ? "Your appeal:" : "Member's appeal:"}</span> {a.appealText}
+                    </p>
+                  )}
+                  {a.appealText && (
+                    <p className="mt-1 text-xs font-medium">{a.resolved ? appealOutcome(a) : "Waiting for the supervisor's decision"}</p>
+                  )}
+                </div>
               </div>
+              {isAssignee && !isTeamSupervisor && !a.resolved && !a.appealText && appealingId !== a.id && (
+                <Button size="sm" variant="secondary" onClick={() => setAppealingId(a.id)}>Appeal</Button>
+              )}
+              {isTeamSupervisor && !a.resolved && (
+                <div className="flex shrink-0 flex-col gap-1.5">
+                  <Button size="sm" variant="secondary" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id, "TRUE_POSITIVE")}>
+                    Real issue
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id, "FALSE_POSITIVE")}>
+                    False alarm
+                  </Button>
+                </div>
+              )}
             </div>
-            {isTeamSupervisor && (
-              <div className="flex shrink-0 flex-col gap-1.5">
-                <Button size="sm" variant="secondary" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id, "TRUE_POSITIVE")}>
-                  Real issue
-                </Button>
-                <Button size="sm" variant="ghost" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id, "FALSE_POSITIVE")}>
-                  False alarm
-                </Button>
-              </div>
+            {appealingId === a.id && (
+              <ExplanationForm
+                label="Why is this flag wrong?"
+                placeholder="Explain why this flag is wrong. Your supervisor will read it. You can appeal once."
+                submitLabel="Send appeal"
+                onSubmit={(text) => handleAppeal(a.id, text)}
+                onCancel={() => setAppealingId(null)}
+              />
             )}
           </div>
         ))}
@@ -410,6 +493,7 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
   const [uploadError, setUploadError] = useState("");
   const [actioningId, setActioningId] = useState(null);
   const [viewingId, setViewingId] = useState(null);
+  const [rejectingId, setRejectingId] = useState(null);
 
   async function handleUpload(e) {
     e.preventDefault();
@@ -445,11 +529,18 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
     }
   }
 
-  async function handleReview(id, action) {
+  async function handleReject(id, reason) {
+    await api.patch(`/evidence/${id}/reject`, { reason });
+    toast.success("Evidence rejected.");
+    setRejectingId(null);
+    onChanged();
+  }
+
+  async function handleApprove(id) {
     setActioningId(id);
     try {
-      await api.patch(`/evidence/${id}/${action}`);
-      toast.success(action === "approve" ? "Evidence approved." : "Evidence rejected.");
+      await api.patch(`/evidence/${id}/approve`);
+      toast.success("Evidence approved.");
       onChanged();
     } catch (err) {
       toast.error(err?.response?.data?.error || "Action failed.");
@@ -488,30 +579,47 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
           {evidence.map((ev) => {
             const Icon = FILE_ICONS[ev.fileType] || FileText;
             return (
-              <li key={ev.id} className="flex items-center justify-between gap-2 rounded-xl border border-border bg-foreground/[0.01] p-2.5">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-foreground/5 text-muted-foreground"><Icon className="h-4 w-4" /></span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{ev.uploadedBy.name}</p>
-                    <p className="text-[11px] text-muted-foreground">{fmtDate(ev.uploadedAt)}</p>
+              <li key={ev.id} className="rounded-xl border border-border bg-foreground/[0.01] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-foreground/5 text-muted-foreground"><Icon className="h-4 w-4" /></span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{ev.uploadedBy.name}</p>
+                      <p className="text-[11px] text-muted-foreground">{fmtDate(ev.uploadedAt)}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium", EVIDENCE_STATUS_META[ev.status])}>{ev.status}</span>
+                    <Button size="icon-sm" variant="ghost" aria-label="View evidence" disabled={viewingId === ev.id} onClick={() => handleView(ev)}>
+                      {viewingId === ev.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
+                    </Button>
+                    {isTeamSupervisor && ev.status === "PENDING" && (
+                      <>
+                        <Button size="icon-sm" variant="ghost" aria-label="Approve evidence" className="text-emerald-400 hover:bg-emerald-500/10" disabled={actioningId === ev.id} onClick={() => handleApprove(ev.id)}>
+                          <Check className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button size="icon-sm" variant="ghost" aria-label="Reject evidence" className="text-rose-400 hover:bg-rose-500/10" disabled={actioningId === ev.id} onClick={() => setRejectingId(ev.id)}>
+                          <X className="h-3.5 w-3.5" />
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium", EVIDENCE_STATUS_META[ev.status])}>{ev.status}</span>
-                  <Button size="icon-sm" variant="ghost" aria-label="View evidence" disabled={viewingId === ev.id} onClick={() => handleView(ev)}>
-                    {viewingId === ev.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
-                  </Button>
-                  {isTeamSupervisor && ev.status === "PENDING" && (
-                    <>
-                      <Button size="icon-sm" variant="ghost" aria-label="Approve evidence" className="text-emerald-400 hover:bg-emerald-500/10" disabled={actioningId === ev.id} onClick={() => handleReview(ev.id, "approve")}>
-                        <Check className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button size="icon-sm" variant="ghost" aria-label="Reject evidence" className="text-rose-400 hover:bg-rose-500/10" disabled={actioningId === ev.id} onClick={() => handleReview(ev.id, "reject")}>
-                        <X className="h-3.5 w-3.5" />
-                      </Button>
-                    </>
-                  )}
-                </div>
+                {ev.rejectionReason && (
+                  <p className="mt-2 break-words text-xs text-rose-300">
+                    <span className="font-medium">Reason:</span> {ev.rejectionReason}
+                    {isAssignee && <span className="text-muted-foreground"> Upload new evidence below.</span>}
+                  </p>
+                )}
+                {rejectingId === ev.id && (
+                  <ExplanationForm
+                    label="Reason for rejection"
+                    placeholder="What is wrong, and what should be uploaded instead?"
+                    submitLabel="Reject evidence"
+                    onSubmit={(reason) => handleReject(ev.id, reason)}
+                    onCancel={() => setRejectingId(null)}
+                  />
+                )}
               </li>
             );
           })}

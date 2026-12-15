@@ -10,6 +10,8 @@ const {
 } = require("../services/access");
 const { checkIdleMembers } = require("../services/anomalyService");
 const { appendAudit } = require("../services/audit");
+const { emitActivity } = require("../services/activityFeed");
+const { cleanExplanation, LENGTH_RULE } = require("../services/reviewText");
 
 // Supervisor verdict on a flag; used to measure precision on real pilot data.
 const VALID_RESOLUTIONS = ["TRUE_POSITIVE", "FALSE_POSITIVE"];
@@ -131,6 +133,73 @@ router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res
     }
     console.error("resolve anomaly error:", err);
     res.status(500).json({ error: "Failed to resolve anomaly" });
+  }
+});
+
+// POST /api/anomalies/:id/appeal { text } → the task's assignee explains an open flag.
+// One appeal per flag. It does not close the flag or change the risk score: the supervisor
+// reads it and still decides between "real issue" and "false alarm".
+router.post("/:id/appeal", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const anomaly = await prisma.anomalyLog.findUnique({
+      where: { id },
+      include: {
+        task: {
+          select: {
+            title: true,
+            projectId: true,
+            assignedToId: true,
+            project: { select: { teamId: true } },
+          },
+        },
+      },
+    });
+    if (!anomaly) return res.status(404).json({ error: "Anomaly not found" });
+    if (!(await canAccessTeam(req.user, anomaly.task.project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
+    if (anomaly.task.assignedToId !== req.user.id) {
+      return res.status(403).json({ error: "Only the task assignee can appeal a flag" });
+    }
+
+    const appealText = cleanExplanation(req.body?.text);
+    if (!appealText) {
+      return res.status(400).json({ error: `Explain why the flag is wrong (${LENGTH_RULE})` });
+    }
+
+    // The conditions are part of the update, so two clicks at once cannot both succeed.
+    const { count } = await prisma.anomalyLog.updateMany({
+      where: { id, resolved: false, appealText: null },
+      data: { appealText, appealedAt: new Date() },
+    });
+    if (count === 0) {
+      return res.status(409).json({ error: "This flag is already closed or already appealed" });
+    }
+
+    await appendAudit({
+      actorId: req.user.id,
+      action: "anomaly.appealed",
+      entity: "AnomalyLog",
+      entityId: id,
+      payload: { appealText },
+    });
+    const actor = await prisma.user.findUnique({ where: { id: req.user.id }, select: { name: true } });
+    const activity = await prisma.activityLog.create({
+      data: {
+        taskId: anomaly.taskId,
+        projectId: anomaly.task.projectId,
+        title: anomaly.task.title,
+        action: "appealed a flag",
+        actorName: actor?.name || "Someone",
+      },
+    });
+    await emitActivity(req.app.get("io"), activity);
+
+    res.status(201).json(await prisma.anomalyLog.findUnique({ where: { id } }));
+  } catch (err) {
+    console.error("appeal anomaly error:", err);
+    res.status(500).json({ error: "Failed to save the appeal" });
   }
 });
 

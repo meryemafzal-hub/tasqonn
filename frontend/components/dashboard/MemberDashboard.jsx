@@ -198,6 +198,9 @@ export default function MemberDashboard({ user }) {
                     <p className="text-xs text-slate-400">
                       {new Date(ev.uploadedAt).toLocaleDateString()} · {ev.fileType}
                     </p>
+                    {ev.rejectionReason && (
+                      <p className="mt-1 break-words text-xs text-rose-300">Reason: {ev.rejectionReason}</p>
+                    )}
                   </div>
                   <Badge variant="outline" className={cn("shrink-0", EVIDENCE_STATUS_META[ev.status])}>{ev.status}</Badge>
                 </div>

@@ -204,6 +204,7 @@ model EvidenceFile {
   verifiedAt   DateTime? // set when the background verification job has run
   fileType     EvidenceType   @default(SCREENSHOT)
   status       EvidenceStatus @default(PENDING)
+  rejectionReason String? // why the supervisor rejected it; cleared if it is approved later
   uploadedAt   DateTime       @default(now())
 
   task       Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
@@ -221,6 +222,8 @@ model AnomalyLog {
   score      Float? // 0-100 risk contribution of this flag
   details    String? // JSON text: the numbers behind the message (for explainability)
   resolution String? // supervisor verdict: "TRUE_POSITIVE" or "FALSE_POSITIVE"
+  appealText String? // the assignee's explanation, written once, before the verdict
+  appealedAt DateTime?
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 }
