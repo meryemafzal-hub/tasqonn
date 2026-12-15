@@ -96,12 +96,27 @@ export default function SupervisorDashboard({ user }) {
     }
   }
 
+  // Undo a resolve (the toast's Undo button calls this).
+  async function handleReopen(id) {
+    try {
+      await api.patch(`/anomalies/${id}/reopen`);
+      toast.success("Flag reopened.");
+      anomaliesFetch.refetch();
+      stats.refetch();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Couldn't reopen the flag.");
+    }
+  }
+
   async function handleResolve(id) {
     const previous = anomalies;
     setAnomalies((a) => a.filter((x) => x.id !== id)); // optimistic
     try {
       await api.patch(`/anomalies/${id}/resolve`);
-      toast.success("Anomaly resolved.");
+      toast.success("Anomaly resolved.", {
+        duration: 8000,
+        action: { label: "Undo", onClick: () => handleReopen(id) },
+      });
       stats.refetch(); // refresh the unresolved-count card
     } catch (err) {
       setAnomalies(previous); // revert
@@ -344,6 +359,7 @@ function AnomaliesPanel({ anomalies, onResolve, onScanIdle }) {
   const [resolvedIds, setResolvedIds] = useState([]);
 
   function resolve(id) {
+    if (!window.confirm("Mark this flag as resolved? You can undo it right after.")) return;
     setResolvedIds((r) => [...r, id]);
     setTimeout(() => onResolve(id), 400);
   }

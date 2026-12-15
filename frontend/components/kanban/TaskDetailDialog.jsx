@@ -302,11 +302,25 @@ function MetaRow({ icon: Icon, label, children }) {
 function AnomaliesSection({ anomalies, isTeamSupervisor, onResolve }) {
   const [resolvingId, setResolvingId] = useState(null);
 
+  async function handleReopen(id) {
+    try {
+      await api.patch(`/anomalies/${id}/reopen`);
+      toast.success("Flag reopened.");
+      onResolve();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Couldn't reopen the flag.");
+    }
+  }
+
   async function handleResolve(id) {
+    if (!window.confirm("Mark this flag as resolved? You can undo it right after.")) return;
     setResolvingId(id);
     try {
       await api.patch(`/anomalies/${id}/resolve`);
-      toast.success("Anomaly resolved.");
+      toast.success("Anomaly resolved.", {
+        duration: 8000,
+        action: { label: "Undo", onClick: () => handleReopen(id) },
+      });
       onResolve();
     } catch (err) {
       toast.error(err?.response?.data?.error || "Couldn't resolve anomaly.");

@@ -134,6 +134,36 @@ router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res
   }
 });
 
+// PATCH /api/anomalies/:id/reopen → undo a resolve (e.g. it was clicked by accident).
+router.patch("/:id/reopen", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+  try {
+    const anomaly = await prisma.anomalyLog.findUnique({
+      where: { id: Number(req.params.id) },
+      include: { task: { select: { project: { select: { teamId: true } } } } },
+    });
+    if (!anomaly) return res.status(404).json({ error: "Anomaly not found" });
+    if (!(await canSuperviseTeam(req.user, anomaly.task.project.teamId))) {
+      return res.status(403).json({ error: "Forbidden: not your team" });
+    }
+
+    const updated = await prisma.anomalyLog.update({
+      where: { id: anomaly.id },
+      data: { resolved: false, resolution: null },
+    });
+    await appendAudit({
+      actorId: req.user.id,
+      action: "anomaly.reopened",
+      entity: "AnomalyLog",
+      entityId: anomaly.id,
+      payload: {},
+    });
+    res.json(updated);
+  } catch (err) {
+    console.error("reopen anomaly error:", err);
+    res.status(500).json({ error: "Failed to reopen anomaly" });
+  }
+});
+
 // POST /api/anomalies/scan-idle -> run IDLE_MEMBER scan on demand.
 router.post("/scan-idle", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {
