@@ -98,7 +98,8 @@ async function main() {
   const day = (offset) => {
     const d = new Date();
     d.setDate(d.getDate() + offset);
-    return d;
+    // Midnight UTC, the same as a due date picked in the app.
+    return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   };
 
   const webTasks = await Promise.all(

@@ -14,6 +14,7 @@ const {
   accessibleTeamIds,
 } = require("../services/access");
 const { emitActivity } = require("../services/activityFeed");
+const { notify, reviewerIds } = require("../services/notifications");
 const {
   autoResolveOnUpload,
   checkDuplicateUpload,
@@ -134,6 +135,14 @@ router.post("/", upload.single("file"), async (req, res) => {
     });
 
     await emitActivity(req.app.get("io"), activity);
+    await notify({
+      userIds: await reviewerIds(task.project.teamId, req.user.id),
+      actorId: req.user.id,
+      type: "EVIDENCE_UPLOADED",
+      message: `${activity.actorName} added evidence to "${task.title}" for review`,
+      taskId: task.id,
+      projectId: task.projectId,
+    });
 
     res.status(201).json(evidence);
   } catch (err) {
@@ -176,7 +185,9 @@ router.get("/", async (req, res) => {
 async function loadEvidenceForUser(req, res, { requireSupervisor }) {
   const evidence = await prisma.evidenceFile.findUnique({
     where: { id: Number(req.params.id) },
-    include: { task: { select: { project: { select: { teamId: true } } } } },
+    include: {
+      task: { select: { title: true, projectId: true, project: { select: { teamId: true } } } },
+    },
   });
   if (!evidence) {
     res.status(404).json({ error: "Evidence not found" });
@@ -221,6 +232,17 @@ async function reviewEvidence(req, res, newStatus) {
         previousStatus: evidence.status,
         ...(rejectionReason && { rejectionReason }),
       },
+    });
+    await notify({
+      userIds: [evidence.uploadedById],
+      actorId: req.user.id,
+      type: `EVIDENCE_${newStatus}`,
+      message:
+        newStatus === "REJECTED"
+          ? `Your evidence for "${evidence.task.title}" was rejected: ${rejectionReason}`
+          : `Your evidence for "${evidence.task.title}" was approved`,
+      taskId: evidence.taskId,
+      projectId: evidence.task.projectId,
     });
     // Rejecting the last valid file leaves a DONE task without evidence, so check again.
     if (newStatus === "REJECTED") await checkNoEvidence(evidence.taskId);

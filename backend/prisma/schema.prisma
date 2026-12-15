@@ -91,6 +91,7 @@ model User {
   timeLogs        TimeLog[]
   uploadedFiles   EvidenceFile[]
   skills          UserSkill[]
+  notifications   Notification[]
 }
 
 model OtpCode {
@@ -242,6 +243,23 @@ model ActivityLog {
   action    String
   actorName String
   createdAt DateTime @default(now())
+}
+
+// One row per person per event, shown in the bell menu. taskId/projectId are plain numbers
+// (no relation) so a notification survives even if its task is deleted.
+model Notification {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  type      String // e.g. "TASK_ASSIGNED", "EVIDENCE_REJECTED"
+  message   String
+  taskId    Int?
+  projectId Int?
+  readAt    DateTime? // null = unread
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
 }
 
 model WorkloadSnapshot {

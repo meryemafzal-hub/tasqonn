@@ -265,7 +265,7 @@ export default function TaskDetailDialog({
               </span>
             )}
           </div>
-          <DialogTitle className="text-xl leading-tight">{task.title}</DialogTitle>
+          <DialogTitle className="text-xl leading-tight">{detail?.title || task.title}</DialogTitle>
           <DialogDescription className="font-mono text-xs">Task #{task.id}</DialogDescription>
         </DialogHeader>
 

@@ -11,6 +11,7 @@ const {
 const { checkIdleMembers } = require("../services/anomalyService");
 const { appendAudit } = require("../services/audit");
 const { emitActivity } = require("../services/activityFeed");
+const { notify, reviewerIds } = require("../services/notifications");
 const { cleanExplanation, LENGTH_RULE } = require("../services/reviewText");
 
 // Supervisor verdict on a flag; used to measure precision on real pilot data.
@@ -109,7 +110,7 @@ router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res
   try {
     const anomaly = await prisma.anomalyLog.findUnique({
       where: { id: Number(req.params.id) },
-      include: { task: { select: { assignedToId: true, project: { select: { teamId: true } } } } },
+      include: { task: { select: { title: true, projectId: true, assignedToId: true, project: { select: { teamId: true } } } } },
     });
     if (!anomaly) return res.status(404).json({ error: "Anomaly not found" });
     if (!(await canSuperviseTeam(req.user, anomaly.task.project.teamId))) {
@@ -133,6 +134,22 @@ router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res
       entityId: anomaly.id,
       payload: { resolution },
     });
+    if (!anomaly.resolved) {
+      const verdict =
+        resolution === "FALSE_POSITIVE"
+          ? "closed as a false alarm"
+          : resolution === "TRUE_POSITIVE"
+            ? "confirmed as a real issue"
+            : "closed";
+      await notify({
+        userIds: [anomaly.task.assignedToId],
+        actorId: req.user.id,
+        type: "FLAG_DECIDED",
+        message: `${anomaly.appealText ? "Your appeal was reviewed. The" : "A"} flag on "${anomaly.task.title}" was ${verdict}`,
+        taskId: anomaly.taskId,
+        projectId: anomaly.task.projectId,
+      });
+    }
     res.json(updated);
   } catch (err) {
     if (err.code === "P2025") {
@@ -202,6 +219,14 @@ router.post("/:id/appeal", async (req, res) => {
       },
     });
     await emitActivity(req.app.get("io"), activity);
+    await notify({
+      userIds: await reviewerIds(anomaly.task.project.teamId, req.user.id),
+      actorId: req.user.id,
+      type: "APPEAL_SENT",
+      message: `${activity.actorName} appealed a flag on "${anomaly.task.title}"`,
+      taskId: anomaly.taskId,
+      projectId: anomaly.task.projectId,
+    });
 
     res.status(201).json(await prisma.anomalyLog.findUnique({ where: { id } }));
   } catch (err) {

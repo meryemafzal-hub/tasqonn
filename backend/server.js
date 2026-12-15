@@ -21,10 +21,12 @@ const reportRoutes = require("./routes/reports");
 const githubRoutes = require("./routes/github");
 const auditRoutes = require("./routes/audit");
 const riskRoutes = require("./routes/risk");
+const notificationRoutes = require("./routes/notifications");
 const jwt = require("jsonwebtoken");
 const { JWT_SECRET } = require("./middleware/auth");
 const { memberTeamIds } = require("./services/access");
 const { startCronJobs } = require("./services/cronService");
+const { setIo } = require("./services/notifications");
 
 const app = express();
 
@@ -67,6 +69,7 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/github", githubRoutes);
 app.use("/api/audit", auditRoutes);
 app.use("/api/risk", riskRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 // ---------- HTTP + Socket.io server ----------
 // Socket.io is wired up so the instance exists, but Part 1 does not push a
@@ -88,6 +91,8 @@ io.use((socket, next) => {
 });
 
 io.on("connection", async (socket) => {
+  // A private room per person, used for notifications.
+  socket.join(`user:${socket.user.id}`);
   // Each socket only joins the rooms of teams the user belongs to, so live
   // activity from other teams is never delivered to them.
   const teamIds = await memberTeamIds(socket.user.id);
@@ -100,6 +105,7 @@ io.on("connection", async (socket) => {
 
 // Make io available to routes via req.app.get("io") if ever needed.
 app.set("io", io);
+setIo(io);
 
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
