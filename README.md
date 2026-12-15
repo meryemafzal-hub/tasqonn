@@ -55,6 +55,11 @@ npm test                # unit tests for the verification, scoring and audit log
 npm run eval            # injected-anomaly experiment -> docs/EVALUATION_RESULTS.md
 ```
 
+**One-command check of the running backend.** With the backend running and the database seeded, in a
+second terminal run `npm run smoke` inside `backend/`. It logs in as the demo users, creates its own
+test project and tasks, and prints PASS or FAIL for about 40 checks (access control, evidence review,
+anomaly rules, evidence-required switch, signed GitHub webhook, audit chain). It deletes the tasks it created.
+
 **Optional: perceptual image hashing.** Decoding images needs the `jimp` package, which is not
 installed by default. Without it the app still runs and only the exact (SHA-256) duplicate check
 applies. To enable near-duplicate detection run `npm install jimp` in `backend/`.
