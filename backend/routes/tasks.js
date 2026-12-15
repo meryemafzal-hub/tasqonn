@@ -6,6 +6,7 @@ const { runAllRulesForTask, checkBulkClosure } = require("../services/anomalySer
 const { verifyTaskGithub } = require("../services/githubVerification");
 const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
+const { COUNTED_EVIDENCE } = require("../services/evidenceRules");
 const { emitActivity } = require("../services/activityFeed");
 const {
   getTaskWithTeam,
@@ -27,6 +28,11 @@ async function isTeamMember(userId, teamId) {
 
 const VALID_STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
 const VALID_PRIORITIES = ["LOW", "MEDIUM", "HIGH"];
+
+// Story points must be a whole number from 1 to 100.
+function isValidStoryPoints(value) {
+  return Number.isInteger(value) && value >= 1 && value <= 100;
+}
 
 // GET /api/tasks?projectId=... → tasks with assignee + evidence/anomaly counts.
 router.get("/", async (req, res) => {
@@ -53,7 +59,7 @@ router.get("/", async (req, res) => {
         assignedTo: { select: { id: true, name: true } },
         _count: {
           select: {
-            evidence: true,
+            evidence: { where: COUNTED_EVIDENCE },
             anomalies: { where: { resolved: false } },
           },
         },
@@ -78,13 +84,16 @@ router.get("/", async (req, res) => {
 // POST /api/tasks → create a task (supervisors only).
 router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {
-    const { title, description, priority, assignedToId, projectId, dueDate } = req.body;
+    const { title, description, priority, storyPoints, assignedToId, projectId, dueDate } = req.body;
 
     if (!title || !projectId) {
       return res.status(400).json({ error: "title and projectId are required" });
     }
     if (priority && !VALID_PRIORITIES.includes(priority)) {
       return res.status(400).json({ error: "Invalid priority" });
+    }
+    if (storyPoints !== undefined && !isValidStoryPoints(storyPoints)) {
+      return res.status(400).json({ error: "storyPoints must be a whole number from 1 to 100" });
     }
 
     const teamId = await getProjectTeamId(Number(projectId));
@@ -101,6 +110,7 @@ router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
         title,
         description: description || null,
         priority: priority || "MEDIUM",
+        storyPoints: storyPoints ?? 1,
         assignedToId: assignedToId ? Number(assignedToId) : null,
         projectId: Number(projectId),
         dueDate: dueDate ? new Date(dueDate) : null,
@@ -182,11 +192,11 @@ router.patch("/:id", async (req, res) => {
       }
     }
 
-    // Optional per-project policy: no evidence, no DONE.
+    // Optional per-project policy: no evidence, no DONE. Rejected files do not count.
     if (req.body.status === "DONE" && task.status !== "DONE" && task.project.enforceEvidence) {
-      const evidenceCount = await prisma.evidenceFile.count({ where: { taskId: id } });
+      const evidenceCount = await prisma.evidenceFile.count({ where: { taskId: id, ...COUNTED_EVIDENCE } });
       if (evidenceCount === 0) {
-        return res.status(400).json({ error: "This project requires evidence before a task can be marked DONE" });
+        return res.status(400).json({ error: "This project requires evidence (not rejected) before a task can be marked DONE" });
       }
     }
 
@@ -199,12 +209,21 @@ router.patch("/:id", async (req, res) => {
         return res.status(400).json({ error: "Invalid status" });
       }
       data.status = req.body.status;
+      // Remember the real completion time: updatedAt changes on every later edit.
+      if (data.status === "DONE" && task.status !== "DONE") data.completedAt = new Date();
+      if (data.status !== "DONE") data.completedAt = null;
     }
     if (sentKeys.includes("priority")) {
       if (!VALID_PRIORITIES.includes(req.body.priority)) {
         return res.status(400).json({ error: "Invalid priority" });
       }
       data.priority = req.body.priority;
+    }
+    if (sentKeys.includes("storyPoints")) {
+      if (!isValidStoryPoints(req.body.storyPoints)) {
+        return res.status(400).json({ error: "storyPoints must be a whole number from 1 to 100" });
+      }
+      data.storyPoints = req.body.storyPoints;
     }
     if (sentKeys.includes("assignedToId")) {
       data.assignedToId = req.body.assignedToId ? Number(req.body.assignedToId) : null;

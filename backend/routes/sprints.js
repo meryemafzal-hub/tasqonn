@@ -8,6 +8,7 @@ const {
   getProjectTeamId,
   getTaskWithTeam,
 } = require("../services/access");
+const { buildBurndown } = require("../services/burndown");
 
 // Team that owns a sprint, or null if the sprint does not exist.
 async function getSprintTeamId(sprintId) {
@@ -153,26 +154,7 @@ router.get("/:id/burndown", async (req, res) => {
       return res.status(403).json({ error: "Forbidden: not your team" });
     }
 
-    const totalPoints = sprint.tasks.reduce((sum, t) => sum + (t.storyPoints || 1), 0);
-    const start = new Date(sprint.startDate);
-    const end = new Date(sprint.endDate);
-    const totalDays = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)));
-
-    const series = [];
-    for (let day = 0; day <= totalDays; day++) {
-      const current = new Date(start.getTime() + day * 24 * 60 * 60 * 1000);
-      const completedByDay = sprint.tasks
-        .filter((t) => t.status === "DONE" && new Date(t.updatedAt) <= current)
-        .reduce((sum, t) => sum + (t.storyPoints || 1), 0);
-
-      series.push({
-        day: `Day ${day}`,
-        date: current.toISOString().slice(0, 10),
-        ideal: Math.max(0, Math.round((totalPoints * (1 - day / totalDays)) * 10) / 10),
-        actual: current <= new Date() ? Math.max(0, totalPoints - completedByDay) : null,
-      });
-    }
-
+    const { totalPoints, series } = buildBurndown(sprint);
     res.json({ sprint, totalPoints, series });
   } catch (err) {
     console.error("burndown error:", err);

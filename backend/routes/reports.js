@@ -4,6 +4,7 @@ const { stringify } = require("csv-stringify/sync");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
 const { canAccessTeam } = require("../services/access");
+const { isCountedEvidence } = require("../services/evidenceRules");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -45,7 +46,7 @@ router.get("/project/:projectId/csv", async (req, res) => {
         Priority: t.priority,
         Assignee: t.assignedTo?.name || "Unassigned",
         HoursLogged: hours,
-        EvidenceCount: t.evidence.length,
+        EvidenceCount: t.evidence.filter(isCountedEvidence).length,
         OpenAnomalies: openAnomalies || "None",
       };
     });
@@ -99,7 +100,7 @@ router.get("/project/:projectId/pdf", async (req, res) => {
       const hours = t.timeLogs.reduce((s, l) => s + l.hours, 0);
       const assignee = t.assignedTo?.name || "Unassigned";
       doc.fontSize(10).text(
-        `#${t.id} [${t.status}] ${t.title} — ${assignee} (${hours.toFixed(1)}h, Evidence: ${t.evidence.length})`
+        `#${t.id} [${t.status}] ${t.title} — ${assignee} (${hours.toFixed(1)}h, Evidence: ${t.evidence.filter(isCountedEvidence).length})`
       );
     }
 

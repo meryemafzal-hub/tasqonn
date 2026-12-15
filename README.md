@@ -103,7 +103,7 @@ A full click-by-click walkthrough for the defense is in **[docs/DEMO_SCRIPT.md](
 - GitHub: PR author vs assignee, unmerged PR, failing CI, trivial diff vs hours logged
 - Optional per-project switch: evidence required before a task can be marked DONE
 - Explainable risk scores per task and per member (z-score / IQR / Gini), shown in the project's *Risk & Integrity* tab
-- Supervisors label resolved flags `TRUE_POSITIVE` / `FALSE_POSITIVE`, which gives real precision data for the pilot
+- Supervisors close each flag as *Real issue* or *False alarm* (stored as `TRUE_POSITIVE` / `FALSE_POSITIVE`), which gives real precision data for the pilot
 - Hash-chained audit log (`GET /api/audit/verify`, ADMIN only)
 - Slow checks run in a background job queue, so uploads stay fast
 

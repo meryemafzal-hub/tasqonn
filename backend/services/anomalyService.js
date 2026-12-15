@@ -10,7 +10,14 @@ const {
   hammingDistance,
   evaluateEvidenceTime,
 } = require("./evidenceAnalysis");
-const { ruleNoEvidence, ruleSpeed, ruleBulkClosure, BULK_WINDOW_MINUTES } = require("./rules");
+const {
+  ruleNoEvidence,
+  ruleSpeed,
+  ruleBulkClosure,
+  ruleExactDuplicate,
+  BULK_WINDOW_MINUTES,
+} = require("./rules");
+const { COUNTED_EVIDENCE } = require("./evidenceRules");
 
 // `score` (0-100) and `details` (the numbers behind the message) are optional;
 // they feed the risk model and make every flag explainable.
@@ -34,15 +41,17 @@ async function createAnomalyIfNew({ taskId, type, severity, message, score, deta
   return anomaly;
 }
 
-// 1. NO_EVIDENCE: Task marked DONE with zero evidence files.
+// 1. NO_EVIDENCE: Task marked DONE with no evidence, or only rejected evidence.
 async function checkNoEvidence(taskId) {
   const task = await prisma.task.findUnique({ where: { id: taskId } });
   if (!task || task.status !== "DONE") return null;
 
-  const evidenceCount = await prisma.evidenceFile.count({ where: { taskId } });
-  if (evidenceCount > 0) return null;
+  const [evidenceCount, rejectedCount] = await Promise.all([
+    prisma.evidenceFile.count({ where: { taskId, ...COUNTED_EVIDENCE } }),
+    prisma.evidenceFile.count({ where: { taskId, status: "REJECTED" } }),
+  ]);
 
-  const finding = ruleNoEvidence({ status: task.status, evidenceCount });
+  const finding = ruleNoEvidence({ status: task.status, evidenceCount, rejectedCount });
   return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
@@ -71,12 +80,12 @@ async function checkDuplicateUpload(taskId, fileHash) {
   });
   if (!duplicate) return null;
 
-  return createAnomalyIfNew({
-    taskId,
-    type: "DUPLICATE_UPLOAD",
-    severity: "HIGH",
-    message: `Duplicate evidence file detected (matches task #${duplicate.taskId})`,
+  const finding = ruleExactDuplicate({
+    fileHash,
+    otherTaskHashes: [duplicate.fileHash],
+    matchedTaskId: duplicate.taskId,
   });
+  return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
 // 5. BULK_CLOSURE: the same person moved 3+ tasks to DONE within 10 minutes.
@@ -184,7 +193,7 @@ async function runAllRulesForTask(taskId) {
   return results;
 }
 
-// When evidence is uploaded, close any open NO_EVIDENCE anomaly for the task.
+// When evidence is uploaded (or approved), close any open NO_EVIDENCE anomaly for the task.
 async function autoResolveOnUpload(taskId) {
   await prisma.anomalyLog.updateMany({
     where: { taskId, type: "NO_EVIDENCE", resolved: false },

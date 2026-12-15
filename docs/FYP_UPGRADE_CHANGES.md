@@ -53,7 +53,7 @@ Written after the teachers' review ("equivalent to a basic semester project"). W
 ## 4. Open items and things to know
 1. **`jimp` was not installed.** An automatic safety check blocked the install, so I did not retry it. Without it perceptual hashing silently does nothing. To enable: `cd backend && npm install jimp` (pure JavaScript). Your `CLAUDE.md` rule says to ask before adding dependencies, so this is your decision.
 2. **Schema changes** (all additive): new columns on User, Project, EvidenceFile, AnomalyLog; new tables `GithubPullRequest` and `AuditLog`; new `AnomalyType` values. Apply with `npx prisma db push`.
-3. **Not done:** the real pilot (needs people and three weeks); a member-level evaluation in the harness; burndown still uses `updatedAt` as completion time; Cloudinary files are still public to anyone with the URL (needs authenticated delivery); the frontend was parse-checked only, not built or opened in a browser; `eval/pilot-report.js` is untested; no new demo data in `seed.js`.
+3. **Not done:** the real pilot (needs people and three weeks); a member-level evaluation in the harness; Cloudinary files are still public to anyone with the URL (needs authenticated delivery); the frontend was parse-checked only, not built or opened in a browser; `eval/pilot-report.js` is untested; no new demo data in `seed.js`.
 4. **Rotate the Supabase password and `JWT_SECRET`.**
 5. A Python service was not needed; everything runs in Node, so the stack is unchanged apart from the optional `jimp`.
 
@@ -68,3 +68,22 @@ Written after the teachers' review ("equivalent to a basic semester project"). W
 8. `GET /api/audit/verify` as ADMIN returns `valid: true`; edit one audit row in the database and it must report the broken id.
 9. Open the **Risk & Integrity** tab as a supervisor; the dashboard shows the GitHub username card.
 10. `cd backend && npm test && npm run eval`.
+
+## 6. Integrity fixes (branch `fix-integrity-gaps`)
+
+| Gap | Fix |
+|---|---|
+| The UI never sent a verdict when closing a flag, so no precision data was collected | Two buttons, **Real issue** / **False alarm**, send `TRUE_POSITIVE` / `FALSE_POSITIVE` |
+| Exact duplicates were saved without a score and added nothing to task risk | The app now calls the same `ruleExactDuplicate` as the evaluation harness (score 85) |
+| Rejected files still counted as evidence | Only PENDING / APPROVED count (`services/evidenceRules.js`); rejecting the last valid file of a DONE task raises `NO_EVIDENCE` |
+| Story points could not be set; burndown used `updatedAt` | `storyPoints` (1-100) on create and edit; new `Task.completedAt`; burndown maths moved to `services/burndown.js` |
+| "Commit link" needed a file upload | Paste an https link to a commit or pull/merge request; reused links are caught like reused files |
+| Google login skipped 2FA and could accept another app's token | It asks for the emailed code, and is refused unless `GOOGLE_CLIENT_ID` is set |
+
+**After pulling:** run `npx prisma db push` (adds `Task.completedAt`). To repair rows saved before this
+change without re-seeding, run this once in the database:
+
+```sql
+UPDATE "Task" SET "completedAt" = "updatedAt" WHERE status = 'DONE' AND "completedAt" IS NULL;
+UPDATE "AnomalyLog" SET score = 85 WHERE type = 'DUPLICATE_UPLOAD' AND score IS NULL;
+```

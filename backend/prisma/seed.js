@@ -180,6 +180,7 @@ async function main() {
       type: "NO_EVIDENCE",
       severity: "MEDIUM",
       message: "Task marked DONE without any evidence uploaded",
+      score: 40, // same score as ruleNoEvidence
       resolved: false,
     },
   });

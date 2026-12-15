@@ -4,6 +4,7 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { canSuperviseTeam, getProjectTeamId } = require("../services/access");
+const { COUNTED_EVIDENCE } = require("../services/evidenceRules");
 const { scoreTask, scoreMembers, teamWorkloadSkew } = require("../services/riskScoring");
 
 const router = express.Router();
@@ -25,7 +26,7 @@ router.get("/project/:projectId", async (req, res) => {
         include: {
           anomalies: true,
           timeLogs: true,
-          _count: { select: { evidence: true } },
+          _count: { select: { evidence: { where: COUNTED_EVIDENCE } } },
         },
       }),
       prisma.team.findUnique({

@@ -33,6 +33,32 @@ function safeUser(user) {
   return rest;
 }
 
+// Second login step, shared by password login and Google login.
+// Returns true when the user may be logged in. Otherwise it has already sent the
+// response: either "enter the code we just emailed" or "wrong code".
+async function passTwoFactor(user, otp, res) {
+  if (!user.twoFactorEnabled) return true;
+
+  const where = { email: user.email, purpose: "LOGIN_2FA" };
+  if (!otp) {
+    const code = generateOtp();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    await prisma.otpCode.deleteMany({ where });
+    await prisma.otpCode.create({ data: { ...where, code, expiresAt } });
+    await sendOtpEmail(user.email, code, "LOGIN_2FA");
+    res.json({ requires2FA: true, email: user.email });
+    return false;
+  }
+
+  const otpRecord = await prisma.otpCode.findFirst({ where: { ...where, code: String(otp) } });
+  if (!otpRecord || otpRecord.expiresAt < new Date()) {
+    res.status(400).json({ error: "Invalid or expired 2FA code" });
+    return false;
+  }
+  await prisma.otpCode.deleteMany({ where });
+  return true;
+}
+
 // POST /api/auth/send-otp
 router.post("/send-otp", authLimiter, async (req, res) => {
   try {
@@ -184,24 +210,7 @@ router.post("/login", authLimiter, async (req, res) => {
       return res.status(401).json({ error: "Invalid credentials" });
     }
 
-    if (user.twoFactorEnabled) {
-      if (!otp) {
-        const code = generateOtp();
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-        await prisma.otpCode.deleteMany({ where: { email, purpose: "LOGIN_2FA" } });
-        await prisma.otpCode.create({ data: { email, code, purpose: "LOGIN_2FA", expiresAt } });
-        await sendOtpEmail(email, code, "LOGIN_2FA");
-        return res.json({ requires2FA: true, email: user.email });
-      }
-
-      const otpRecord = await prisma.otpCode.findFirst({
-        where: { email, code: String(otp), purpose: "LOGIN_2FA" },
-      });
-      if (!otpRecord || otpRecord.expiresAt < new Date()) {
-        return res.status(400).json({ error: "Invalid or expired 2FA code" });
-      }
-      await prisma.otpCode.deleteMany({ where: { email, purpose: "LOGIN_2FA" } });
-    }
+    if (!(await passTwoFactor(user, otp, res))) return;
 
     const token = signToken(user);
     return res.json({ token, user: safeUser(user) });
@@ -226,10 +235,14 @@ router.patch("/2fa", requireAuth, async (req, res) => {
   }
 });
 
-// POST /api/auth/google -> verify Google ID token & sign in/up
-router.post("/google", async (req, res) => {
+// POST /api/auth/google -> verify Google ID token & sign in/up (also asks for the 2FA code)
+router.post("/google", authLimiter, async (req, res) => {
   try {
-    const { credential } = req.body;
+    // Without our client id we cannot tell whether a token was issued for this app.
+    if (!process.env.GOOGLE_CLIENT_ID) {
+      return res.status(503).json({ error: "Google sign-in is not configured" });
+    }
+    const { credential, otp } = req.body;
     if (!credential) {
       return res.status(400).json({ error: "Google credential token is required" });
     }
@@ -239,7 +252,7 @@ router.post("/google", async (req, res) => {
       return res.status(401).json({ error: "Invalid Google token" });
     }
     const payload = await resp.json();
-    if (process.env.GOOGLE_CLIENT_ID && payload.aud !== process.env.GOOGLE_CLIENT_ID) {
+    if (payload.aud !== process.env.GOOGLE_CLIENT_ID) {
       return res.status(401).json({ error: "Google token audience mismatch" });
     }
     if (!payload.email || payload.email_verified !== "true") {
@@ -259,6 +272,8 @@ router.post("/google", async (req, res) => {
         },
       });
     }
+
+    if (!(await passTwoFactor(user, otp, res))) return;
 
     const token = signToken(user);
     return res.json({ token, user: safeUser(user) });
