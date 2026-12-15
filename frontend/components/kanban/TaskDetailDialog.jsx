@@ -403,7 +403,7 @@ function AnomaliesSection({ anomalies, isAssignee, isTeamSupervisor, onChanged }
 
   async function handleAppeal(id, text) {
     await api.post(`/anomalies/${id}/appeal`, { text });
-    toast.success("Appeal sent to your supervisor.");
+    toast.success("Appeal sent.");
     setAppealingId(null);
     onChanged();
   }
@@ -453,10 +453,11 @@ function AnomaliesSection({ anomalies, isAssignee, isTeamSupervisor, onChanged }
                   )}
                 </div>
               </div>
-              {isAssignee && !isTeamSupervisor && !a.resolved && !a.appealText && appealingId !== a.id && (
+              {isAssignee && !a.resolved && !a.appealText && appealingId !== a.id && (
                 <Button size="sm" variant="secondary" onClick={() => setAppealingId(a.id)}>Appeal</Button>
               )}
-              {isTeamSupervisor && !a.resolved && (
+              {/* Nobody closes flags on their own task, not even a supervisor. */}
+              {isTeamSupervisor && !isAssignee && !a.resolved && (
                 <div className="flex shrink-0 flex-col gap-1.5">
                   <Button size="sm" variant="secondary" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id, "TRUE_POSITIVE")}>
                     Real issue
@@ -470,7 +471,7 @@ function AnomaliesSection({ anomalies, isAssignee, isTeamSupervisor, onChanged }
             {appealingId === a.id && (
               <ExplanationForm
                 label="Why is this flag wrong?"
-                placeholder="Explain why this flag is wrong. Your supervisor will read it. You can appeal once."
+                placeholder="Explain why this flag is wrong. A supervisor will read it. You can appeal once."
                 submitLabel="Send appeal"
                 onSubmit={(text) => handleAppeal(a.id, text)}
                 onCancel={() => setAppealingId(null)}

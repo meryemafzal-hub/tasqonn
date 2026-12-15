@@ -2,6 +2,7 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { getTaskWithTeam, canSuperviseTeam } = require("../services/access");
+const { appendAudit } = require("../services/audit");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -210,6 +211,16 @@ router.post("/auto-assign/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (r
       data: { assignedToId: bestUser.id },
       include: { assignedTo: { select: { id: true, name: true, email: true } } },
     });
+
+    if (task.assignedToId !== bestUser.id) {
+      await appendAudit({
+        actorId: req.user.id,
+        action: "task.reassigned",
+        entity: "Task",
+        entityId: taskId,
+        payload: { from: task.assignedToId, to: bestUser.id, auto: true },
+      });
+    }
 
     res.json({ task: updated, matchedUser: { id: bestUser.id, name: bestUser.name }, score: bestScore });
   } catch (err) {

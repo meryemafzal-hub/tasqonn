@@ -135,7 +135,7 @@ export default function SupervisorDashboard({ user }) {
             <ErrorState onRetry={anomaliesFetch.refetch} description={anomaliesFetch.error.message} />
           </div>
         ) : (
-          <AnomaliesPanel anomalies={anomalies || []} onResolve={handleResolve} onScanIdle={handleScanIdle} />
+          <AnomaliesPanel userId={user.id} anomalies={anomalies || []} onResolve={handleResolve} onScanIdle={handleScanIdle} />
         )}
       </div>
 
@@ -343,7 +343,7 @@ function PulseDot({ className }) {
 }
 
 // ---------- Active anomalies panel ----------
-function AnomaliesPanel({ anomalies, onResolve, onScanIdle }) {
+function AnomaliesPanel({ userId, anomalies, onResolve, onScanIdle }) {
   const [resolvedIds, setResolvedIds] = useState([]);
 
   function resolve(id, resolution) {
@@ -400,6 +400,8 @@ function AnomaliesPanel({ anomalies, onResolve, onScanIdle }) {
                     <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="inline-flex h-7 items-center gap-1 text-xs text-emerald-400">
                       <Check className="h-3.5 w-3.5" /> Resolved
                     </motion.span>
+                  ) : a.task.assignedToId === userId ? (
+                    <span className="text-right text-[11px] text-muted-foreground">Your task: someone else must review it</span>
                   ) : (
                     <div className="flex gap-1">
                       <Button size="sm" variant="ghost" onClick={() => resolve(a.id, "TRUE_POSITIVE")}>Real issue</Button>
