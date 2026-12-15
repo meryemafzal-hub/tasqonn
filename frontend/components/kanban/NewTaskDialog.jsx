@@ -34,6 +34,7 @@ export default function NewTaskDialog({ projectId, members, onCreated }) {
   const [priority, setPriority] = useState("MEDIUM");
   const [assignedToId, setAssignedToId] = useState("none");
   const [dueDate, setDueDate] = useState("");
+  const [storyPoints, setStoryPoints] = useState("1");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
@@ -53,6 +54,7 @@ export default function NewTaskDialog({ projectId, members, onCreated }) {
         assignedToId: assignedToId === "none" ? null : Number(assignedToId),
         projectId,
         dueDate: dueDate || null,
+        storyPoints: Number(storyPoints),
       });
       toast.success("Task created.");
       // New tasks start in TODO with zero counts.
@@ -63,6 +65,7 @@ export default function NewTaskDialog({ projectId, members, onCreated }) {
       setPriority("MEDIUM");
       setAssignedToId("none");
       setDueDate("");
+      setStoryPoints("1");
     } catch (err) {
       setFormError(err?.response?.data?.error || "Couldn't create task. Please try again.");
     } finally {
@@ -143,14 +146,29 @@ export default function NewTaskDialog({ projectId, members, onCreated }) {
             </div>
           </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="task-due" className="text-xs uppercase tracking-wide text-muted-foreground">Due date</Label>
-            <Input
-              id="task-due"
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-            />
+          <div className="grid grid-cols-2 gap-4">
+            <div className="grid gap-2">
+              <Label htmlFor="task-due" className="text-xs uppercase tracking-wide text-muted-foreground">Due date</Label>
+              <Input
+                id="task-due"
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="task-points" className="text-xs uppercase tracking-wide text-muted-foreground">Story points</Label>
+              <Input
+                id="task-points"
+                type="number"
+                min="1"
+                max="100"
+                step="1"
+                value={storyPoints}
+                onChange={(e) => setStoryPoints(e.target.value)}
+                required
+              />
+            </div>
           </div>
 
           <DialogFooter>

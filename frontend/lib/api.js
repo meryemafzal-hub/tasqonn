@@ -29,7 +29,7 @@ function emit(name) {
 
 // Requests that should NOT trigger the "session expired" redirect on 401.
 function isAuthEndpoint(url = "") {
-  return url.includes("/auth/login") || url.includes("/auth/signup");
+  return url.includes("/auth/login") || url.includes("/auth/signup") || url.includes("/auth/google");
 }
 
 api.interceptors.response.use(

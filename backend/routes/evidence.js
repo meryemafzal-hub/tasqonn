@@ -14,7 +14,13 @@ const {
   accessibleTeamIds,
 } = require("../services/access");
 const { emitActivity } = require("../services/activityFeed");
-const { autoResolveOnUpload, checkDuplicateUpload, verifyEvidenceFile } = require("../services/anomalyService");
+const {
+  autoResolveOnUpload,
+  checkDuplicateUpload,
+  checkNoEvidence,
+  verifyEvidenceFile,
+} = require("../services/anomalyService");
+const { cleanCommitLink } = require("../services/evidenceRules");
 const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
 
@@ -46,15 +52,22 @@ function uploadToCloudinary(buffer, originalname) {
 
 router.use(requireAuth);
 
-// POST /api/evidence -> upload a file as evidence (assignee only).
+// POST /api/evidence -> add evidence to a task (assignee only).
+// fileType COMMIT_LINK: send { taskId, fileType, url }. Every other type: send a file.
 router.post("/", upload.single("file"), async (req, res) => {
   try {
-    const { taskId, fileType } = req.body;
+    const { taskId, fileType, url } = req.body;
 
     if (!taskId) return res.status(400).json({ error: "taskId is required" });
-    if (!req.file) return res.status(400).json({ error: "file is required" });
 
     const finalType = VALID_TYPES.includes(fileType) ? fileType : "SCREENSHOT";
+    const isLink = finalType === "COMMIT_LINK";
+    const commitLink = isLink ? cleanCommitLink(url) : null;
+    if (isLink && !commitLink) {
+      return res.status(400).json({ error: "Enter an https link to a commit or pull request" });
+    }
+    if (!isLink && !req.file) return res.status(400).json({ error: "file is required" });
+
     const task = await getTaskWithTeam(Number(taskId));
     if (!task) return res.status(404).json({ error: "Task not found" });
 
@@ -62,10 +75,14 @@ router.post("/", upload.single("file"), async (req, res) => {
       return res.status(403).json({ error: "Only the task assignee can upload evidence" });
     }
 
-    const fileHash = crypto.createHash("sha256").update(req.file.buffer).digest("hex");
+    // A link is hashed like a file, so reusing it on another task is also caught.
+    const content = isLink ? commitLink.toLowerCase() : req.file.buffer;
+    const fileHash = crypto.createHash("sha256").update(content).digest("hex");
     let storedPath;
 
-    if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+    if (isLink) {
+      storedPath = commitLink;
+    } else if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
       const result = await uploadToCloudinary(req.file.buffer, req.file.originalname);
       storedPath = result.secure_url;
     } else {
@@ -91,8 +108,10 @@ router.post("/", upload.single("file"), async (req, res) => {
     await checkDuplicateUpload(Number(taskId), fileHash);
 
     // Slower checks (perceptual hash, EXIF) run in the background after we reply.
-    const { buffer, mimetype } = req.file;
-    enqueue("verify-evidence", () => verifyEvidenceFile(evidence.id, buffer, mimetype));
+    if (!isLink) {
+      const { buffer, mimetype } = req.file;
+      enqueue("verify-evidence", () => verifyEvidenceFile(evidence.id, buffer, mimetype));
+    }
     await appendAudit({
       actorId: req.user.id,
       action: "evidence.uploaded",
@@ -191,6 +210,9 @@ async function reviewEvidence(req, res, newStatus) {
       entityId: evidence.id,
       payload: { taskId: evidence.taskId, previousStatus: evidence.status },
     });
+    // Rejecting the last valid file leaves a DONE task without evidence, so check again.
+    if (newStatus === "REJECTED") await checkNoEvidence(evidence.taskId);
+    else await autoResolveOnUpload(evidence.taskId);
     res.json(updated);
   } catch (err) {
     console.error("review evidence error:", err);

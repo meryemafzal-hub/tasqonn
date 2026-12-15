@@ -7,6 +7,7 @@ import {
   Calendar,
   User,
   Flag,
+  Hash,
   FolderKanban,
   Clock,
   Paperclip,
@@ -116,6 +117,45 @@ function TaskSkillsEditor({ taskId, skills, canEdit, onSaved }) {
       />
       <Button size="sm" variant="ghost" className="h-6 justify-start px-2 text-[11px]" disabled={saving} onClick={saveSkills}>
         {saving ? "Saving…" : "Save skills"}
+      </Button>
+    </div>
+  );
+}
+
+// Supervisors can change the story points; everyone else just sees the number.
+function StoryPointsEditor({ taskId, points, canEdit, onSaved }) {
+  const [value, setValue] = useState(String(points));
+  const [saving, setSaving] = useState(false);
+
+  if (!canEdit) return <span>{points}</span>;
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api.patch(`/tasks/${taskId}`, { storyPoints: Number(value) });
+      toast.success("Story points updated");
+      onSaved?.();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Failed to save story points");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <Input
+        type="number"
+        min="1"
+        max="100"
+        step="1"
+        aria-label="Story points"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        className="h-8 w-16 text-xs tabular-nums"
+      />
+      <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" disabled={saving || value === String(points)} onClick={save}>
+        {saving ? "Saving…" : "Save"}
       </Button>
     </div>
   );
@@ -269,6 +309,15 @@ export default function TaskDetailDialog({
               <MetaRow icon={Calendar} label="Due date">
                 {detail.dueDate ? new Date(detail.dueDate).toLocaleDateString() : "—"}
               </MetaRow>
+              <MetaRow icon={Hash} label="Story points">
+                <StoryPointsEditor
+                  key={detail.storyPoints}
+                  taskId={detail.id}
+                  points={detail.storyPoints}
+                  canEdit={isTeamSupervisor}
+                  onSaved={refresh}
+                />
+              </MetaRow>
               <MetaRow icon={FolderKanban} label="Project">{projectName || "—"}</MetaRow>
               <MetaRow icon={Flag} label="Required Skills">
                 <TaskSkillsEditor
@@ -302,11 +351,13 @@ function MetaRow({ icon: Icon, label, children }) {
 function AnomaliesSection({ anomalies, isTeamSupervisor, onResolve }) {
   const [resolvingId, setResolvingId] = useState(null);
 
-  async function handleResolve(id) {
+  // resolution: "TRUE_POSITIVE" (real issue) or "FALSE_POSITIVE" (false alarm).
+  // These labels are the ground truth for the pilot study's precision numbers.
+  async function handleResolve(id, resolution) {
     setResolvingId(id);
     try {
-      await api.patch(`/anomalies/${id}/resolve`);
-      toast.success("Anomaly resolved.");
+      await api.patch(`/anomalies/${id}/resolve`, { resolution });
+      toast.success(resolution === "TRUE_POSITIVE" ? "Closed as a real issue." : "Closed as a false alarm.");
       onResolve();
     } catch (err) {
       toast.error(err?.response?.data?.error || "Couldn't resolve anomaly.");
@@ -333,10 +384,14 @@ function AnomaliesSection({ anomalies, isTeamSupervisor, onResolve }) {
               </div>
             </div>
             {isTeamSupervisor && (
-              <Button size="sm" variant="secondary" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id)}>
-                {resolvingId === a.id && <Loader2 className="h-3 w-3 animate-spin" />}
-                Resolve
-              </Button>
+              <div className="flex shrink-0 flex-col gap-1.5">
+                <Button size="sm" variant="secondary" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id, "TRUE_POSITIVE")}>
+                  Real issue
+                </Button>
+                <Button size="sm" variant="ghost" disabled={resolvingId === a.id} onClick={() => handleResolve(a.id, "FALSE_POSITIVE")}>
+                  False alarm
+                </Button>
+              </div>
             )}
           </div>
         ))}
@@ -349,6 +404,8 @@ function AnomaliesSection({ anomalies, isTeamSupervisor, onResolve }) {
 function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onChanged }) {
   const fileRef = useRef(null);
   const [fileType, setFileType] = useState("SCREENSHOT");
+  const [commitUrl, setCommitUrl] = useState("");
+  const isLink = fileType === "COMMIT_LINK";
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [actioningId, setActioningId] = useState(null);
@@ -357,19 +414,28 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
   async function handleUpload(e) {
     e.preventDefault();
     const file = fileRef.current?.files?.[0];
-    if (!file) {
+    if (isLink && !commitUrl.trim()) {
+      setUploadError("Paste a commit or pull request link.");
+      return;
+    }
+    if (!isLink && !file) {
       setUploadError("Choose a file to upload.");
       return;
     }
     setUploading(true);
     setUploadError("");
     try {
-      const form = new FormData();
-      form.append("file", file);
-      form.append("taskId", String(taskId));
-      form.append("fileType", fileType);
-      await api.post("/evidence", form);
-      toast.success("Evidence uploaded.");
+      if (isLink) {
+        await api.post("/evidence", { taskId, fileType, url: commitUrl });
+      } else {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("taskId", String(taskId));
+        form.append("fileType", fileType);
+        await api.post("/evidence", form);
+      }
+      toast.success(isLink ? "Link added." : "Evidence uploaded.");
+      setCommitUrl("");
       if (fileRef.current) fileRef.current.value = "";
       onChanged();
     } catch (err) {
@@ -392,7 +458,13 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
     }
   }
 
-  async function handleView(id) {
+  async function handleView(ev) {
+    // A commit link lives on GitHub/GitLab, so open it directly instead of downloading it.
+    if (ev.fileType === "COMMIT_LINK" && ev.filePath.startsWith("https://")) {
+      window.open(ev.filePath, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const id = ev.id;
     setViewingId(id);
     try {
       const res = await api.get(`/evidence/${id}/file`, { responseType: "blob" });
@@ -426,7 +498,7 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium", EVIDENCE_STATUS_META[ev.status])}>{ev.status}</span>
-                  <Button size="icon-sm" variant="ghost" aria-label="View evidence" disabled={viewingId === ev.id} onClick={() => handleView(ev.id)}>
+                  <Button size="icon-sm" variant="ghost" aria-label="View evidence" disabled={viewingId === ev.id} onClick={() => handleView(ev)}>
                     {viewingId === ev.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
                   </Button>
                   {isTeamSupervisor && ev.status === "PENDING" && (
@@ -449,7 +521,19 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
       {isAssignee ? (
         <form onSubmit={handleUpload} className="grid gap-2 rounded-xl border border-border/60 bg-foreground/[0.02] p-3">
           <FormError message={uploadError} />
-          <Input ref={fileRef} type="file" className="text-xs" />
+          {isLink ? (
+            <Input
+              key="link"
+              type="url"
+              aria-label="Commit or pull request link"
+              placeholder="https://github.com/owner/repo/commit/…"
+              value={commitUrl}
+              onChange={(e) => setCommitUrl(e.target.value)}
+              className="text-xs"
+            />
+          ) : (
+            <Input key="file" ref={fileRef} type="file" className="text-xs" />
+          )}
           <div className="flex items-center gap-2">
             <Select value={fileType} onValueChange={setFileType}>
               <SelectTrigger size="sm" className="flex-1 text-xs"><SelectValue /></SelectTrigger>
@@ -462,7 +546,7 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
             </Select>
             <Button type="submit" size="sm" disabled={uploading}>
               {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-              {uploading ? "Uploading…" : "Upload"}
+              {uploading ? "Saving…" : isLink ? "Add link" : "Upload"}
             </Button>
           </div>
         </form>

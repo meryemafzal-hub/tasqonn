@@ -73,6 +73,8 @@ export default function LoginPage() {
   const [formError, setFormError] = useState("");
   const [requires2FA, setRequires2FA] = useState(false);
   const [otp, setOtp] = useState("");
+  // Set only while a Google login is waiting for its 2FA code.
+  const [googleCredential, setGoogleCredential] = useState(null);
 
   useEffect(() => {
     const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
@@ -87,6 +89,14 @@ export default function LoginPage() {
           callback: async (response) => {
             try {
               const { data } = await api.post("/auth/google", { credential: response.credential });
+              if (data.requires2FA) {
+                setFormError("");
+                setOtp("");
+                setGoogleCredential(response.credential);
+                setRequires2FA(true);
+                toast.success("2FA code sent to your email.");
+                return;
+              }
               setSession(data.token, data.user);
               toast.success(`Welcome, ${data.user.name}.`);
               router.push("/dashboard");
@@ -141,8 +151,39 @@ export default function LoginPage() {
     }
   }
 
+  // Second step of a Google login: send the same Google token again with the emailed code.
+  async function submitGoogleCode() {
+    if (!otp.trim()) {
+      setFormError("Enter the 2FA code from your email.");
+      return;
+    }
+    setLoading(true);
+    setFormError("");
+    try {
+      const { data } = await api.post("/auth/google", { credential: googleCredential, otp: otp.trim() });
+      setSession(data.token, data.user);
+      toast.success(`Welcome, ${data.user.name}.`);
+      router.push("/dashboard");
+    } catch (err) {
+      setFormError(err?.response?.data?.error || "Google sign-in failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function cancelTwoFactor() {
+    setGoogleCredential(null);
+    setRequires2FA(false);
+    setOtp("");
+    setFormError("");
+  }
+
   async function onSubmit(e) {
     e.preventDefault();
+    if (googleCredential) {
+      await submitGoogleCode();
+      return;
+    }
     const valid = await form.trigger();
     if (!valid) return;
     const values = form.getValues();
@@ -152,7 +193,7 @@ export default function LoginPage() {
   function quickFill(account) {
     form.setValue("email", account.email);
     form.setValue("password", account.pass);
-    setFormError("");
+    cancelTwoFactor();
   }
 
   return (
@@ -224,61 +265,67 @@ export default function LoginPage() {
                   )}
                 </AnimatePresence>
 
-                <FormField
-                  control={form.control}
-                  name="email"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                        Email Address
-                      </FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                          <Input
-                            type="email"
-                            placeholder="you@example.com"
-                            className="h-11 rounded-xl border-white/10 bg-white/[0.04] pl-10 text-white placeholder:text-slate-500 focus-visible:ring-emerald-500/40"
-                            {...field}
-                          />
-                        </div>
-                      </FormControl>
-                      <FormMessage className="text-xs text-rose-400" />
-                    </FormItem>
-                  )}
-                />
+                {/* A Google login needs no email or password, only the 2FA code below. */}
+                {!googleCredential && (
+                  <>
+                    <FormField
+                      control={form.control}
+                      name="email"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                            Email Address
+                          </FormLabel>
+                          <FormControl>
+                            <div className="relative">
+                              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                              <Input
+                                type="email"
+                                placeholder="you@example.com"
+                                className="h-11 rounded-xl border-white/10 bg-white/[0.04] pl-10 text-white placeholder:text-slate-500 focus-visible:ring-emerald-500/40"
+                                {...field}
+                              />
+                            </div>
+                          </FormControl>
+                          <FormMessage className="text-xs text-rose-400" />
+                        </FormItem>
+                      )}
+                    />
 
-                <FormField
-                  control={form.control}
-                  name="password"
-                  render={({ field }) => (
-                    <FormItem>
-                      <div className="flex items-center justify-between">
-                        <FormLabel className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                          Password
-                        </FormLabel>
-                        <Link
-                          href="/forgot-password"
-                          className="text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:underline"
-                        >
-                          Forgot password?
-                        </Link>
-                      </div>
-                      <FormControl>
-                        <div className="relative">
-                          <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                          <Input
-                            type="password"
-                            placeholder="••••••••"
-                            className="h-11 rounded-xl border-white/10 bg-white/[0.04] pl-10 text-white placeholder:text-slate-500 focus-visible:ring-emerald-500/40"
-                            {...field}
-                          />
-                        </div>
-                      </FormControl>
-                      <FormMessage className="text-xs text-rose-400" />
-                    </FormItem>
-                  )}
-                />
+                    <FormField
+                      control={form.control}
+                      name="password"
+                      render={({ field }) => (
+                        <FormItem>
+                          <div className="flex items-center justify-between">
+                            <FormLabel className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                              Password
+                            </FormLabel>
+                            <Link
+                              href="/forgot-password"
+                              className="text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:underline"
+                            >
+                              Forgot password?
+                            </Link>
+                          </div>
+                          <FormControl>
+                            <div className="relative">
+                              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                              <Input
+                                type="password"
+                                placeholder="••••••••"
+                                className="h-11 rounded-xl border-white/10 bg-white/[0.04] pl-10 text-white placeholder:text-slate-500 focus-visible:ring-emerald-500/40"
+                                {...field}
+                              />
+                            </div>
+                          </FormControl>
+                          <FormMessage className="text-xs text-rose-400" />
+                        </FormItem>
+                      )}
+                    />
+
+                  </>
+                )}
 
                 {requires2FA && (
                   <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
@@ -292,6 +339,13 @@ export default function LoginPage() {
                       onChange={(e) => setOtp(e.target.value)}
                       className="h-11 rounded-xl border-white/10 bg-white/[0.04] text-white placeholder:text-slate-500 focus-visible:ring-emerald-500/40"
                     />
+                    <button
+                      type="button"
+                      onClick={cancelTwoFactor}
+                      className="text-xs text-slate-400 hover:text-white hover:underline"
+                    >
+                      Use a different account
+                    </button>
                   </div>
                 )}
 

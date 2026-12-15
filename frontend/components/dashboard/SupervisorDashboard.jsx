@@ -96,12 +96,13 @@ export default function SupervisorDashboard({ user }) {
     }
   }
 
-  async function handleResolve(id) {
+  // resolution: "TRUE_POSITIVE" (real issue) or "FALSE_POSITIVE" (false alarm).
+  async function handleResolve(id, resolution) {
     const previous = anomalies;
     setAnomalies((a) => a.filter((x) => x.id !== id)); // optimistic
     try {
-      await api.patch(`/anomalies/${id}/resolve`);
-      toast.success("Anomaly resolved.");
+      await api.patch(`/anomalies/${id}/resolve`, { resolution });
+      toast.success(resolution === "TRUE_POSITIVE" ? "Closed as a real issue." : "Closed as a false alarm.");
       stats.refetch(); // refresh the unresolved-count card
     } catch (err) {
       setAnomalies(previous); // revert
@@ -343,9 +344,13 @@ function PulseDot({ className }) {
 function AnomaliesPanel({ anomalies, onResolve, onScanIdle }) {
   const [resolvedIds, setResolvedIds] = useState([]);
 
-  function resolve(id) {
+  function resolve(id, resolution) {
     setResolvedIds((r) => [...r, id]);
-    setTimeout(() => onResolve(id), 400);
+    setTimeout(async () => {
+      await onResolve(id, resolution);
+      // If saving failed the flag comes back, so its buttons must work again.
+      setResolvedIds((r) => r.filter((x) => x !== id));
+    }, 400);
   }
 
   return (
@@ -384,13 +389,16 @@ function AnomaliesPanel({ anomalies, onResolve, onScanIdle }) {
                 </div>
                 <div className="mt-2 flex items-center justify-between pl-4.5">
                   <span className="text-[11px] text-muted-foreground">{new Date(a.detectedAt).toLocaleDateString()}</span>
-                  <Button size="sm" variant="ghost" disabled={done} onClick={() => resolve(a.id)}>
-                    {done ? (
-                      <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="inline-flex items-center gap-1 text-emerald-400">
-                        <Check className="h-3.5 w-3.5" /> Resolved
-                      </motion.span>
-                    ) : "Resolve"}
-                  </Button>
+                  {done ? (
+                    <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="inline-flex h-7 items-center gap-1 text-xs text-emerald-400">
+                      <Check className="h-3.5 w-3.5" /> Resolved
+                    </motion.span>
+                  ) : (
+                    <div className="flex gap-1">
+                      <Button size="sm" variant="ghost" onClick={() => resolve(a.id, "TRUE_POSITIVE")}>Real issue</Button>
+                      <Button size="sm" variant="ghost" onClick={() => resolve(a.id, "FALSE_POSITIVE")}>False alarm</Button>
+                    </div>
+                  )}
                 </div>
               </div>
             );
