@@ -270,6 +270,17 @@ router.patch("/:id", async (req, res) => {
       });
     }
 
+    // Reassigning a task changes who may close its flags, so keep a record of it.
+    if (data.assignedToId !== undefined && data.assignedToId !== task.assignedToId) {
+      await appendAudit({
+        actorId: req.user.id,
+        action: "task.reassigned",
+        entity: "Task",
+        entityId: id,
+        payload: { from: task.assignedToId, to: data.assignedToId },
+      });
+    }
+
     // Anomaly rules: moving a task to DONE is checked straight away (cheap rules),
     // while GitHub verification runs in the background.
     if (data.status === "DONE") {

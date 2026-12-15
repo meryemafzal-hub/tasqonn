@@ -22,7 +22,8 @@ router.use(requireAuth);
 
 // GET /api/anomalies?projectId=&resolved=false → anomalies.
 // With projectId: that project only.
-// Without projectId: all teams the current user supervises.
+// Without projectId: all teams the current user supervises (every team for an ADMIN, who
+// is the fallback reviewer when a team's only supervisor is the one being flagged).
 router.get("/", async (req, res) => {
   try {
     const projectId = req.query.projectId ? Number(req.query.projectId) : undefined;
@@ -43,7 +44,8 @@ router.get("/", async (req, res) => {
       scopeFilter = { task: { projectId } };
     } else {
       const teamIds = await supervisedTeamIds(req.user.id);
-      scopeFilter = { task: { project: { teamId: { in: teamIds } } } };
+      scopeFilter =
+        req.user.role === "ADMIN" ? {} : { task: { project: { teamId: { in: teamIds } } } };
     }
 
     const anomalies = await prisma.anomalyLog.findMany({
@@ -56,6 +58,7 @@ router.get("/", async (req, res) => {
           select: {
             id: true,
             title: true,
+            assignedToId: true,
             project: { select: { id: true, name: true } },
           },
         },
@@ -101,15 +104,19 @@ router.get("/mine", async (req, res) => {
 });
 
 // PATCH /api/anomalies/:id/resolve → supervisor marks an anomaly resolved.
+// Nobody may close a flag on their own task; another supervisor or an ADMIN must do it.
 router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {
     const anomaly = await prisma.anomalyLog.findUnique({
       where: { id: Number(req.params.id) },
-      include: { task: { select: { project: { select: { teamId: true } } } } },
+      include: { task: { select: { assignedToId: true, project: { select: { teamId: true } } } } },
     });
     if (!anomaly) return res.status(404).json({ error: "Anomaly not found" });
     if (!(await canSuperviseTeam(req.user, anomaly.task.project.teamId))) {
       return res.status(403).json({ error: "Forbidden: not your team" });
+    }
+    if (anomaly.task.assignedToId === req.user.id) {
+      return res.status(403).json({ error: "You cannot close a flag on your own task" });
     }
 
     const resolution = VALID_RESOLUTIONS.includes(req.body && req.body.resolution)
