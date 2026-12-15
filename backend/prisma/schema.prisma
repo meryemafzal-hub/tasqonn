@@ -58,6 +58,8 @@ enum AnomalyType {
   GITHUB_TRIVIAL_DIFF
   EVIDENCE_PREDATES_TASK
   BULK_CLOSURE
+  DAILY_HOURS_LIMIT
+  UNSUPPORTED_HOURS
 }
 
 enum SprintStatus {
@@ -188,6 +190,7 @@ model TimeLog {
   hours    Float
   note     String?
   loggedAt DateTime @default(now())
+  workDate String? // the day the work was done, "YYYY-MM-DD" (null on logs made before this existed)
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

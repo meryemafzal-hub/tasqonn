@@ -13,7 +13,14 @@
 // pipeline and to show how each rule behaves, and say so in the report.
 const fs = require("fs");
 const path = require("path");
-const { ruleNoEvidence, ruleSpeed, ruleBulkClosure, ruleExactDuplicate } = require("../services/rules");
+const {
+  ruleNoEvidence,
+  ruleSpeed,
+  ruleBulkClosure,
+  ruleExactDuplicate,
+  ruleDailyHours,
+  ruleUnsupportedHours,
+} = require("../services/rules");
 const { evaluateGithub } = require("../services/githubVerification");
 const { isNearDuplicate, hammingDistance, evaluateEvidenceTime } = require("../services/evidenceAnalysis");
 const { scoreTask } = require("../services/riskScoring");
@@ -48,6 +55,7 @@ const ASSUME = {
     legitScreenshotReuse: 0.03, // same dashboard screenshot on two related tasks
     wrongClockPhoto: 0.02,
     hasExifPhoto: 0.3,
+    crunchDay: 0.03, // a real 12-15h day, for example before a deadline
   },
 
   // How each fraud type shows up (these decide recall)
@@ -56,6 +64,7 @@ const ASSUME = {
     recycledImageBitFlipRate: 0.05, // re-save noise: each of 64 hash bits flips with this chance
     recycledHasOldExif: 0.4,
     ghostNoEvidence: 0.5,
+    ghostOnTopOfRealDay: 0.5, // invented hours added to a day that already has real work
     ghostNoPullRequest: 0.6, // for code tasks
     bulkNoEvidence: 0.8,
     bulkSeenInWindow: 0.85,
@@ -190,6 +199,27 @@ function generate(seed) {
   return tasks;
 }
 
+// Total hours the member claims for the day of each task, for ruleDailyHours.
+// It has its own random generator, so every other field is exactly what it was before this
+// rule existed. That is what makes the before/after rows in the results comparable.
+function addDailyHours(tasks, seed) {
+  const rand = mulberry32(seed + 500000);
+  for (const t of tasks) {
+    const crunch = rand() < ASSUME.honest.crunchDay;
+    const otherWork = rand(); // 0..1, how full the rest of the day is
+    const onTop = rand() < ASSUME.fraud.ghostOnTopOfRealDay;
+    if (t.label === "GHOST_HOURS") {
+      t.dayHours = t.hoursLogged + (onTop ? 3 + otherWork * 5 : 0); // 3-8h of real work
+    } else if (crunch) {
+      t.dayHours = 12 + otherWork * 3;
+    } else {
+      // an ordinary day: up to 9h in total, including this task
+      t.dayHours = t.hoursLogged + otherWork * Math.max(0, 9 - t.hoursLogged);
+    }
+  }
+  return tasks;
+}
+
 // ------------------------------------------------------------------ detectors
 // Each detector returns a list of flags ({ type, score }) for one task.
 
@@ -212,8 +242,8 @@ function detectorCommitsOnly(t) {
   return [];
 }
 
-// Proposed: every rule in the app.
-function detectorProposed(t) {
+// Every rule except the two ghost-hours rules (the app before they were added).
+function detectorWithoutHours(t) {
   const flags = detectorOriginal(t);
   const bulk = ruleBulkClosure({ actorName: "student", closedInWindow: t.closedInWindow });
   if (bulk) flags.push(bulk);
@@ -243,11 +273,35 @@ function detectorProposed(t) {
   return flags;
 }
 
+function unsupportedHours(t) {
+  return ruleUnsupportedHours({
+    status: "DONE",
+    hoursLogged: t.hoursLogged,
+    evidenceCount: t.evidenceCount,
+    pullRequestCount: t.pr ? 1 : 0,
+  });
+}
+
+function dailyHours(t) {
+  return ruleDailyHours({ memberName: "student", workDate: "2026-03-10", hoursThatDay: t.dayHours });
+}
+
+// Proposed: every rule in the app.
+function detectorProposed(t) {
+  return [...detectorWithoutHours(t), unsupportedHours(t), dailyHours(t)].filter(Boolean);
+}
+
+const isRisky = (flags) => scoreTask(flags).score >= THRESHOLD;
+
 const DETECTORS = [
   { name: "Original rules (NO_EVIDENCE, SPEED, SHA-256 duplicate)", run: (t) => detectorOriginal(t).length > 0 },
   { name: "Commit count only (no merged PR or trivial code)", run: (t) => detectorCommitsOnly(t).length > 0 },
+  { name: "Before ghost-hours rules: any rule fires", run: (t) => detectorWithoutHours(t).length > 0 },
   { name: "Proposed: any rule fires", run: (t) => detectorProposed(t).length > 0 },
-  { name: `Proposed: combined risk score >= ${THRESHOLD}`, run: (t) => scoreTask(detectorProposed(t)).score >= THRESHOLD },
+  { name: `Before ghost-hours rules: combined risk score >= ${THRESHOLD}`, run: (t) => isRisky(detectorWithoutHours(t)) },
+  { name: `+ UNSUPPORTED_HOURS only: score >= ${THRESHOLD}`, run: (t) => isRisky([...detectorWithoutHours(t), unsupportedHours(t)].filter(Boolean)) },
+  { name: `+ DAILY_HOURS_LIMIT only: score >= ${THRESHOLD}`, run: (t) => isRisky([...detectorWithoutHours(t), dailyHours(t)].filter(Boolean)) },
+  { name: `Proposed: combined risk score >= ${THRESHOLD}`, run: (t) => isRisky(detectorProposed(t)) },
 ];
 
 // -------------------------------------------------------------------- metrics
@@ -279,7 +333,7 @@ const fmt = (xs) => `${mean(xs).toFixed(2)} ± ${sd(xs).toFixed(2)}`;
 
 function main() {
   const SEEDS = Array.from({ length: 30 }, (_, i) => 1000 + i);
-  const runs = SEEDS.map((seed) => generate(seed));
+  const runs = SEEDS.map((seed) => addDailyHours(generate(seed), seed));
 
   const rows = DETECTORS.map((d) => {
     const results = runs.map((tasks) => evaluate(tasks, d.run));
@@ -315,7 +369,10 @@ function main() {
   rows.forEach((r) => (md += `| ${r.name} | ${FRAUD_TYPES.map((f) => r.typeRecall[f].toFixed(2)).join(" | ")} |\n`));
   md += "\n## Limitations (state these in the report)\n\n";
   md += "- **Circularity.** The fraud generator injects exactly the signals the rules look for, so high recall on FAKE_EVIDENCE and IMPERSONATION is partly by construction. Real students will cheat in ways the rules do not anticipate.\n";
-  md += "- **Task-level scoring cannot see round-number or bursty time logging.** GHOST_HOURS is the hard case; it is covered by the member-level model in `services/riskScoring.js`, which this harness does not yet evaluate.\n";
+  md += "- **Task-level scoring cannot see round-number or bursty time logging.** The member-level model in `services/riskScoring.js` covers those, and this harness does not yet evaluate it.\n";
+  md += "- **Ghost hours are still only partly detectable.** Invented hours on a task that has some evidence, on a day with a believable total, look the same as real work to every rule here.\n";
+  md += "- **The daily total is simulated from our own assumptions** (`crunchDay`, `ghostOnTopOfRealDay`), so the gain from `DAILY_HOURS_LIMIT` depends on them. `UNSUPPORTED_HOURS` uses only data that was already in the simulation.\n";
+  md += "- The limits and scores of the two ghost-hours rules were fixed before this run and not tuned on the results. The simulated tasks are identical in the before and after rows.\n";
   md += "- **Precision is moderate** because honest behaviour (forgotten evidence, end-of-sprint closing, tiny fixes after long debugging) also trips the rules. The pilot shows how often this happens for real.\n";
   md += "- All probabilities are assumptions. Changing them changes the numbers; run the harness with different assumptions as a sensitivity analysis.\n";
   md += "\n## Assumptions used\n\n```json\n" + JSON.stringify(ASSUME, null, 2) + "\n```\n";
@@ -328,4 +385,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { generate, evaluate, DETECTORS, FRAUD_TYPES, ASSUME };
+module.exports = { generate, addDailyHours, evaluate, DETECTORS, FRAUD_TYPES, ASSUME };

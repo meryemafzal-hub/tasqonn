@@ -9,6 +9,8 @@ const {
   accessibleTeamIds,
   getProjectTeamId,
 } = require("../services/access");
+const { checkDailyHours, checkUnsupportedHours } = require("../services/anomalyService");
+const { cleanWorkDate, toDateText } = require("../services/workDate");
 
 const router = express.Router();
 
@@ -17,9 +19,10 @@ router.use(requireAuth);
 // POST /api/timelogs → log hours against a task.
 // MEMBER: only tasks assigned to them.
 // SUPERVISOR: any task in a project of a team they supervise.
+// workDate ("YYYY-MM-DD", default today) is the day the work was done.
 router.post("/", async (req, res) => {
   try {
-    const { taskId, hours, note } = req.body;
+    const { taskId, hours, note, workDate } = req.body;
 
     if (!taskId || hours == null) {
       return res.status(400).json({ error: "taskId and hours are required" });
@@ -27,6 +30,13 @@ router.post("/", async (req, res) => {
     const numericHours = Number(hours);
     if (Number.isNaN(numericHours) || numericHours <= 0) {
       return res.status(400).json({ error: "hours must be a positive number" });
+    }
+    if (numericHours > 24) {
+      return res.status(400).json({ error: "One log covers one day, so it cannot be more than 24 hours" });
+    }
+    const day = workDate === undefined ? toDateText(new Date()) : cleanWorkDate(workDate);
+    if (!day) {
+      return res.status(400).json({ error: "workDate must be a real date (YYYY-MM-DD), not in the future" });
     }
 
     const task = await getTaskWithTeam(Number(taskId));
@@ -52,9 +62,18 @@ router.post("/", async (req, res) => {
         userId: req.user.id,
         hours: numericHours,
         note: note || null,
+        workDate: day,
       },
       include: { user: { select: { id: true, name: true } } },
     });
+
+    await checkDailyHours({
+      taskId: log.taskId,
+      userId: req.user.id,
+      memberName: log.user.name,
+      workDate: day,
+    });
+    await checkUnsupportedHours(log.taskId); // the task may already be DONE
 
     res.status(201).json(log);
   } catch (err) {

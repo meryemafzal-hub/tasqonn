@@ -95,3 +95,11 @@ UPDATE "AnomalyLog" SET score = 85 WHERE type = 'DUPLICATE_UPLOAD' AND score IS 
 - Both are written to the audit log. `eval/pilot-report.js` also reports how many appeals were accepted.
 
 **After pulling:** run `npx prisma db push` (adds `rejectionReason`, `appealText`, `appealedAt`).
+
+## 8. Ghost-hours rules (branch `ghost-hours-rules`)
+
+- **`DAILY_HOURS_LIMIT`:** more than 12h claimed for one day, over all tasks (score 55); more than 16h scores 80. Each time log now has a `workDate`, so someone who enters a whole week of honest hours on Friday is not flagged. One log cannot be over 24h.
+- **`UNSUPPORTED_HOURS`:** 4h or more on a DONE task with no evidence and no linked pull request (score 45). It closes by itself when evidence or a pull request appears.
+- **Simulated result** at risk score >= 50: GHOST_HOURS recall 0.09 -> 0.59, overall recall 0.68 -> 0.83, precision 0.46 -> 0.44, F1 0.54 -> 0.57. The limits and scores were fixed before the run. See the limitations in `EVALUATION_RESULTS.md`.
+
+**After pulling:** run `npx prisma db push` (adds `TimeLog.workDate` and two `AnomalyType` values).

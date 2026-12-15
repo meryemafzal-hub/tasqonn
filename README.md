@@ -99,7 +99,7 @@ A full click-by-click walkthrough for the defense is in **[docs/DEMO_SCRIPT.md](
 - Time logging, evidence upload with supervisor approve / reject (nobody can review their own evidence)
 
 **Verification and integrity**
-- Rules: `NO_EVIDENCE`, `SPEED_ANOMALY`, `DUPLICATE_UPLOAD` (exact SHA-256 and perceptual near-duplicate), `IDLE_MEMBER`, `BULK_CLOSURE`, `EVIDENCE_PREDATES_TASK` (EXIF date)
+- Rules: `NO_EVIDENCE`, `SPEED_ANOMALY`, `DUPLICATE_UPLOAD` (exact SHA-256 and perceptual near-duplicate), `IDLE_MEMBER`, `BULK_CLOSURE`, `EVIDENCE_PREDATES_TASK` (EXIF date), `DAILY_HOURS_LIMIT` (over 12h claimed for one day), `UNSUPPORTED_HOURS` (4h+ on a finished task with no evidence and no pull request)
 - GitHub: PR author vs assignee, unmerged PR, failing CI, trivial diff vs hours logged
 - Optional per-project switch: evidence required before a task can be marked DONE
 - Explainable risk scores per task and per member (z-score / IQR / Gini), shown in the project's *Risk & Integrity* tab

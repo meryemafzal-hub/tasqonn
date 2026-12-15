@@ -666,8 +666,16 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
 }
 
 // ---------- Time Logs ----------
+// Today as "YYYY-MM-DD" in the user's own time zone.
+function todayText() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 function TimeLogsSection({ taskId, logs, totalHours, canLog, onChanged }) {
   const [hours, setHours] = useState("");
+  const [workDate, setWorkDate] = useState(todayText);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
@@ -682,7 +690,7 @@ function TimeLogsSection({ taskId, logs, totalHours, canLog, onChanged }) {
     setSaving(true);
     setFormError("");
     try {
-      await api.post("/timelogs", { taskId, hours: h, note });
+      await api.post("/timelogs", { taskId, hours: h, note, workDate });
       toast.success(`Logged ${h}h.`);
       setHours("");
       setNote("");
@@ -708,7 +716,7 @@ function TimeLogsSection({ taskId, logs, totalHours, canLog, onChanged }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-medium">{l.user.name}</span>
-                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{l.hours}h · {fmtDate(l.loggedAt)}</span>
+                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{l.hours}h · {l.workDate ? `worked ${l.workDate}` : fmtDate(l.loggedAt)}</span>
                 </div>
                 {l.note && <p className="mt-0.5 text-xs text-muted-foreground">{l.note}</p>}
               </div>
@@ -720,8 +728,12 @@ function TimeLogsSection({ taskId, logs, totalHours, canLog, onChanged }) {
       {canLog ? (
         <form onSubmit={handleSubmit} className="grid gap-2 rounded-xl border border-border/60 bg-foreground/[0.02] p-3">
           <FormError message={formError} />
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            Day worked
+            <Input type="date" max={todayText()} value={workDate} onChange={(e) => setWorkDate(e.target.value)} className="h-8 w-40 text-xs" required />
+          </label>
           <div className="flex items-start gap-2">
-            <Input type="number" step="0.25" min="0" placeholder="Hrs" value={hours} onChange={(e) => setHours(e.target.value)} className="w-20 text-xs tabular-nums" />
+            <Input type="number" step="0.25" min="0" max="24" placeholder="Hrs" value={hours} onChange={(e) => setHours(e.target.value)} className="w-20 text-xs tabular-nums" />
             <Textarea placeholder="What did you work on? (optional)" value={note} onChange={(e) => setNote(e.target.value)} className="min-h-9 flex-1 text-xs" rows={1} />
             <Button type="submit" size="sm" disabled={saving}>
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
