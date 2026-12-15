@@ -10,8 +10,6 @@ import {
   AlertTriangle,
   Activity,
   Clock,
-  ArrowUpRight,
-  ArrowDownRight,
   Check,
   ShieldCheck,
 } from "lucide-react";
@@ -52,7 +50,8 @@ import SkillsCard from "@/components/dashboard/SkillsCard";
 import SecurityCard from "@/components/dashboard/SecurityCard";
 import GithubCard from "@/components/dashboard/GithubCard";
 import { SpatialCard } from "@/components/ui/spatial";
-import { AnimatedNumber, Sparkline } from "@/components/charts/charts";
+import { AnimatedNumber } from "@/components/charts/charts";
+import WeekTrend from "@/components/dashboard/WeekTrend";
 
 const stagger = { hidden: {}, show: { transition: { staggerChildren: 0.05 } } };
 const rise = {
@@ -156,11 +155,12 @@ export default function SupervisorDashboard({ user }) {
 
 // ---------- Stats ----------
 function StatsRow({ stats }) {
+  const trends = stats.trends || {};
   const cards = [
-    { label: "Total Projects", value: stats.projectCount ?? 0, icon: FolderKanban, delta: 2, up: true, data: [1, 2, 2, 3, 2, 3, Math.max(1, stats.projectCount ?? 0)], color: "#34d399" },
-    { label: "Total Tasks", value: stats.taskCount ?? 0, icon: ListChecks, delta: 8, up: true, data: [4, 6, 8, 10, 13, 15, Math.max(2, stats.taskCount ?? 0)], color: "#38bdf8" },
-    { label: "In Progress", value: stats.inProgressCount ?? 0, icon: Loader, delta: 3, up: true, data: [2, 3, 5, 4, 6, 5, Math.max(1, stats.inProgressCount ?? 0)], color: "#fbbf24" },
-    { label: "Active Anomalies", value: stats.unresolvedAnomalyCount ?? 0, icon: AlertTriangle, delta: 1, up: false, alert: true, data: [0, 1, 0, 1, 2, 1, Math.max(0, stats.unresolvedAnomalyCount ?? 0)], color: "#fb7185" },
+    { label: "Total Projects", value: stats.projectCount ?? 0, icon: FolderKanban, trend: trends.projects, trendLabel: "New projects", color: "#34d399" },
+    { label: "Total Tasks", value: stats.taskCount ?? 0, icon: ListChecks, trend: trends.tasks, trendLabel: "New tasks", color: "#38bdf8" },
+    { label: "In Progress", value: stats.inProgressCount ?? 0, icon: Loader, trend: trends.started, trendLabel: "Tasks started", color: "#fbbf24" },
+    { label: "Active Anomalies", value: stats.unresolvedAnomalyCount ?? 0, icon: AlertTriangle, alert: true, trend: trends.anomalies, trendLabel: "Flags raised", color: "#fb7185" },
   ];
   return (
     <motion.div variants={stagger} initial="hidden" animate="show" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -172,9 +172,11 @@ function StatsRow({ stats }) {
                 <span className={cn("grid h-9 w-9 place-items-center rounded-xl text-white shadow-sm", c.alert ? "bg-rose-500/20 text-rose-300 border border-rose-500/30" : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25")}>
                   <c.icon className="h-4.5 w-4.5" />
                 </span>
-                <span className={cn("inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium", c.up ? "border border-emerald-500/25 bg-emerald-500/10 text-emerald-400" : "border border-rose-500/25 bg-rose-500/10 text-rose-400")}>
-                  {c.up ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-                  {c.delta}
+                <span
+                  title="In the last 7 days"
+                  className={cn("rounded-full border px-2 py-0.5 text-[10.5px] font-medium", c.alert ? "border-rose-500/25 bg-rose-500/10 text-rose-400" : "border-emerald-500/25 bg-emerald-500/10 text-emerald-400")}
+                >
+                  +{(c.trend || []).reduce((sum, n) => sum + n, 0)} this week
                 </span>
               </div>
               <p className="mt-4 text-[11px] font-mono uppercase tracking-wider text-slate-400">{c.label}</p>
@@ -182,7 +184,7 @@ function StatsRow({ stats }) {
                 <AnimatedNumber value={c.value} className="text-3xl font-semibold tabular-nums text-white" />
               </div>
             </div>
-            <Sparkline data={c.data} color={c.color} className="mt-3 h-8" height={32} />
+            <WeekTrend data={c.trend} color={c.color} label={c.trendLabel} />
           </SpatialCard>
         </motion.div>
       ))}
@@ -370,7 +372,7 @@ function AnomaliesPanel({ anomalies, onResolve, onScanIdle }) {
         <EmptyState
           icon={ShieldCheck}
           title="All clear"
-          description="No unresolved anomalies across your teams. Every completed task has verified evidence."
+          description="No unresolved anomalies across your teams."
         />
       ) : (
         <div className="flex flex-col gap-2.5">

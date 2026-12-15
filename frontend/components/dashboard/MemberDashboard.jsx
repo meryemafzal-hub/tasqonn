@@ -17,7 +17,8 @@ import SkillsCard from "@/components/dashboard/SkillsCard";
 import SecurityCard from "@/components/dashboard/SecurityCard";
 import GithubCard from "@/components/dashboard/GithubCard";
 import { SpatialCard } from "@/components/ui/spatial";
-import { AnimatedNumber, Sparkline } from "@/components/charts/charts";
+import { AnimatedNumber } from "@/components/charts/charts";
+import WeekTrend from "@/components/dashboard/WeekTrend";
 
 export default function MemberDashboard({ user }) {
   const router = useRouter();
@@ -29,7 +30,7 @@ export default function MemberDashboard({ user }) {
 
   const hours = s?.hoursThisWeek ?? 0;
   const openTasksCount = s?.myOpenTasks?.length ?? 0;
-  const evidenceCount = s?.myRecentEvidence?.length ?? 0;
+  const evidenceCount = s?.myEvidenceCount ?? 0;
 
   return (
     <div className="grid gap-6">
@@ -52,12 +53,12 @@ export default function MemberDashboard({ user }) {
               <Skeleton className="mt-2 h-8 w-16" />
             ) : (
               <div className="mt-1 flex items-baseline gap-1 text-white">
-                <AnimatedNumber value={hours} className="text-3xl font-semibold tabular-nums" />
+                <AnimatedNumber value={hours} decimals={Number.isInteger(hours) ? 0 : 2} className="text-3xl font-semibold tabular-nums" />
                 <span className="text-sm text-slate-400">hours</span>
               </div>
             )}
           </div>
-          <Sparkline data={[2, 4, 3, 6, 8, 10, Math.max(1, hours)]} color="#34d399" className="mt-3 h-8" height={32} />
+          <WeekTrend data={s?.trends?.hours} color="#34d399" label="Hours" />
         </SpatialCard>
 
         <SpatialCard tilt={4} className="flex h-full flex-col justify-between p-5">
@@ -82,7 +83,7 @@ export default function MemberDashboard({ user }) {
               </div>
             )}
           </div>
-          <Sparkline data={[1, 2, 3, 2, 4, 3, Math.max(1, openTasksCount)]} color="#38bdf8" className="mt-3 h-8" height={32} />
+          <WeekTrend data={s?.trends?.openTasks} color="#38bdf8" label="New open tasks" />
         </SpatialCard>
 
         <SpatialCard tilt={4} className="flex h-full flex-col justify-between p-5">
@@ -107,7 +108,7 @@ export default function MemberDashboard({ user }) {
               </div>
             )}
           </div>
-          <Sparkline data={[0, 1, 1, 2, 1, 3, Math.max(1, evidenceCount)]} color="#a78bfa" className="mt-3 h-8" height={32} />
+          <WeekTrend data={s?.trends?.evidence} color="#a78bfa" label="Uploads" />
         </SpatialCard>
       </div>
 
