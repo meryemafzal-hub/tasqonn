@@ -105,6 +105,7 @@ A full click-by-click walkthrough for the defense is in **[docs/DEMO_SCRIPT.md](
 - Explainable risk scores per task and per member (z-score / IQR / Gini), shown in the project's *Risk & Integrity* tab
 - Rejecting evidence needs a reason, which the member sees before uploading again
 - A member can appeal a flag on their own task once; the supervisor reads the explanation before deciding
+- Bell notifications, live: new tasks, deadlines, evidence to review and its result, flags, appeals and decisions
 - Nobody can close a flag on their own task; another supervisor or an admin must do it
 - Supervisors close each flag as *Real issue* or *False alarm* (stored as `TRUE_POSITIVE` / `FALSE_POSITIVE`), which gives real precision data for the pilot
 - Hash-chained audit log (`GET /api/audit/verify`, ADMIN only)

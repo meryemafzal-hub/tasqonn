@@ -3,6 +3,7 @@
 // IDLE_MEMBER, BULK_CLOSURE, EVIDENCE_PREDATES_TASK, DAILY_HOURS_LIMIT, UNSUPPORTED_HOURS. GitHub rules live in githubVerification.js.
 const prisma = require("../prisma/client");
 const { appendAudit } = require("./audit");
+const { notify } = require("./notifications");
 const {
   perceptualHash,
   readExifDate,
@@ -40,6 +41,18 @@ async function createAnomalyIfNew({ taskId, type, severity, message, score, deta
     },
   });
   await appendAudit({ action: "anomaly.flagged", entity: "AnomalyLog", entityId: anomaly.id, payload: { taskId, type, message } });
+
+  const task = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: { title: true, projectId: true, assignedToId: true },
+  });
+  await notify({
+    userIds: [task?.assignedToId],
+    type: "FLAG_RAISED",
+    message: `Your task "${task?.title}" was flagged: ${message}`,
+    taskId,
+    projectId: task?.projectId,
+  });
   return anomaly;
 }
 

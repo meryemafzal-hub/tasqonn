@@ -8,6 +8,7 @@ const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
 const { COUNTED_EVIDENCE } = require("../services/evidenceRules");
 const { emitActivity } = require("../services/activityFeed");
+const { notify } = require("../services/notifications");
 const {
   getTaskWithTeam,
   canAccessTeam,
@@ -116,6 +117,15 @@ router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
         dueDate: dueDate ? new Date(dueDate) : null,
       },
       include: { assignedTo: { select: { id: true, name: true } } },
+    });
+
+    await notify({
+      userIds: [task.assignedToId],
+      actorId: req.user.id,
+      type: "TASK_ASSIGNED",
+      message: `You were assigned "${task.title}"`,
+      taskId: task.id,
+      projectId: task.projectId,
     });
 
     res.status(201).json(task);
@@ -278,6 +288,14 @@ router.patch("/:id", async (req, res) => {
         entity: "Task",
         entityId: id,
         payload: { from: task.assignedToId, to: data.assignedToId },
+      });
+      await notify({
+        userIds: [data.assignedToId],
+        actorId: req.user.id,
+        type: "TASK_ASSIGNED",
+        message: `You were assigned "${updated.title}"`,
+        taskId: updated.id,
+        projectId: updated.projectId,
       });
     }
 

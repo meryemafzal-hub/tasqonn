@@ -1,6 +1,7 @@
 const cron = require("node-cron");
 const prisma = require("../prisma/client");
 const { checkIdleMembers } = require("./anomalyService");
+const { notifyDueSoon } = require("./notifications");
 
 async function captureWorkloadSnapshots() {
   const users = await prisma.user.findMany({ select: { id: true } });
@@ -32,6 +33,7 @@ function startCronJobs() {
     try {
       await captureWorkloadSnapshots();
       await checkIdleMembers();
+      await notifyDueSoon();
     } catch (err) {
       console.error("cron job error:", err);
     }

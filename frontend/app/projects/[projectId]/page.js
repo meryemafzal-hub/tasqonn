@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, use } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   DndContext,
@@ -31,6 +31,7 @@ const STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
 export default function ProjectBoardPage({ params }) {
   const { projectId } = use(params);
   const router = useRouter();
+  const linkedTaskId = Number(useSearchParams().get("task")) || null; // set by notification links
 
   const [user, setUser] = useState(null);
   const [project, setProject] = useState(null);
@@ -86,6 +87,19 @@ export default function ProjectBoardPage({ params }) {
     }
   }
 
+  // A notification link (?task=12) opens that task. The dialog loads the details itself,
+  // so the id is enough for a task that is newer than this board.
+  const linkedTask = linkedTaskId
+    ? tasks.find((t) => t.id === linkedTaskId) || { id: linkedTaskId, title: "Task" }
+    : null;
+  const openTask = linkedTask || selectedTask;
+
+  function closeTask() {
+    setSelectedTask(null);
+    // Drop ?task= so the same notification can open the task again.
+    if (linkedTaskId) router.replace(`/projects/${projectId}`);
+  }
+
   function retry() {
     setLoading(true);
     fetchAll();
@@ -94,9 +108,8 @@ export default function ProjectBoardPage({ params }) {
   const isTeamSupervisor =
     !!user &&
     !!project &&
-    project.team.members.some(
-      (m) => m.userId === user.id && m.roleInTeam === "SUPERVISOR"
-    );
+    (user.role === "ADMIN" || // same rule as canSuperviseTeam in the backend
+      project.team.members.some((m) => m.userId === user.id && m.roleInTeam === "SUPERVISOR"));
 
   function canDragTask(task) {
     if (!user) return false;
@@ -291,9 +304,9 @@ export default function ProjectBoardPage({ params }) {
       )}
 
       <TaskDetailDialog
-        task={selectedTask}
-        open={!!selectedTask}
-        onOpenChange={(open) => !open && setSelectedTask(null)}
+        task={openTask}
+        open={!!openTask}
+        onOpenChange={(open) => !open && closeTask()}
         currentUser={user}
         isTeamSupervisor={isTeamSupervisor}
         projectName={project.name}

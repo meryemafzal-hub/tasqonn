@@ -3,6 +3,7 @@ const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { getTaskWithTeam, canSuperviseTeam } = require("../services/access");
 const { appendAudit } = require("../services/audit");
+const { notify } = require("../services/notifications");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -219,6 +220,14 @@ router.post("/auto-assign/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (r
         entity: "Task",
         entityId: taskId,
         payload: { from: task.assignedToId, to: bestUser.id, auto: true },
+      });
+      await notify({
+        userIds: [bestUser.id],
+        actorId: req.user.id,
+        type: "TASK_ASSIGNED",
+        message: `You were assigned "${updated.title}"`,
+        taskId: updated.id,
+        projectId: updated.projectId,
       });
     }
 

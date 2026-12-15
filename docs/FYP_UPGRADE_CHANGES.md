@@ -103,3 +103,13 @@ UPDATE "AnomalyLog" SET score = 85 WHERE type = 'DUPLICATE_UPLOAD' AND score IS 
 - **Simulated result** at risk score >= 50: GHOST_HOURS recall 0.09 -> 0.59, overall recall 0.68 -> 0.83, precision 0.46 -> 0.44, F1 0.54 -> 0.57. The limits and scores were fixed before the run. See the limitations in `EVALUATION_RESULTS.md`.
 
 **After pulling:** run `npx prisma db push` (adds `TimeLog.workDate` and two `AnomalyType` values).
+
+## 9. Notifications (branch `notifications`)
+
+- New `Notification` table and `/api/notifications` routes; each user only ever sees their own.
+- Members are told about: a task assigned to them, a deadline within a day, evidence approved or rejected (with the reason), a flag on their task, and the decision on it.
+- Supervisors are told about: evidence to review and appeals. If the only supervisor is the one involved, the admins are told instead.
+- Nobody is notified about their own action. A notification that fails to save never blocks the action itself.
+- Pushed live through Socket.io to a private room per user. Clicking one opens the task.
+
+**After pulling:** run `npx prisma db push` (adds the `Notification` table).
