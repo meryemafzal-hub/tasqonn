@@ -1,9 +1,11 @@
 // Notification routes. Every query is limited to the logged-in user's own notifications.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 router.use(requireAuth);
 
 // GET /api/notifications → my latest 20, plus how many are unread in total.

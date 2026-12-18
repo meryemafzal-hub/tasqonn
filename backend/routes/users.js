@@ -17,8 +17,9 @@ router.get("/", requireAuth, async (req, res) => {
       where: search
         ? {
             OR: [
-              { name: { contains: search } },
-              { email: { contains: search } },
+              // "insensitive": on Postgres, "ali" must also find "Ali".
+              { name: { contains: search, mode: "insensitive" } },
+              { email: { contains: search, mode: "insensitive" } },
             ],
           }
         : undefined,

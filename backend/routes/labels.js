@@ -2,12 +2,14 @@
 // Anyone in the team can see labels; only a supervisor of the team can change them,
 // the same rule as for every other task field except status.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
 const { canAccessTeam, canSuperviseTeam, getProjectTeamId, getTaskWithTeam } = require("../services/access");
 const { checkLabelInput, checkTaskLabelIds, flattenLabels } = require("../services/labels");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 router.use(requireAuth);
 

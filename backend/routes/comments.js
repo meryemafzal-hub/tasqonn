@@ -1,6 +1,7 @@
 // Comment routes: add a comment to a task, delete one. Comments are listed with the task
 // itself (GET /api/tasks/:id), so there is no separate list route.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
 const { appendAudit } = require("../services/audit");
@@ -9,6 +10,7 @@ const { getTaskWithTeam, canAccessTeam, canSuperviseTeam } = require("../service
 const { checkCommentText, commentRecipients, canDeleteComment, previewText } = require("../services/comments");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 router.use(requireAuth);
 

@@ -999,7 +999,18 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
     try {
       const res = await api.get(`/evidence/${id}/file`, { responseType: "blob" });
       const url = URL.createObjectURL(res.data);
-      window.open(url, "_blank");
+      // A blob page runs inside this app, so only images, PDFs and videos are opened.
+      // Anything else (the server sends it as application/octet-stream) is downloaded.
+      const safeToShow = /^(image\/(png|jpeg|gif|webp)|application\/pdf|video\/(mp4|webm))$/.test(res.data.type);
+      if (safeToShow) {
+        window.open(url, "_blank", "noopener,noreferrer");
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `evidence-${id}`;
+        link.click();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch {
       toast.error("Couldn't open file.");
     } finally {
@@ -1079,7 +1090,7 @@ function EvidenceSection({ taskId, evidence, isAssignee, isTeamSupervisor, onCha
               className="text-xs"
             />
           ) : (
-            <Input key="file" ref={fileRef} type="file" className="text-xs" />
+            <Input key="file" ref={fileRef} type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.mp4,.mov,.webm,.docx,.xlsx,.pptx" className="text-xs" />
           )}
           <div className="flex items-center gap-2">
             <Select value={fileType} onValueChange={setFileType}>

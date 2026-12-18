@@ -2,6 +2,7 @@
 // pull request or a CI check changes. There is no login token here; instead every request
 // must carry a valid HMAC signature made with the project's webhook secret.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const {
   verifySignature,
@@ -18,6 +19,7 @@ const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 // An open pull request for a task means the work is ready to be looked at: move the card to
 // In Review (never to DONE, see reviewMoveFor) and tell the assignee.

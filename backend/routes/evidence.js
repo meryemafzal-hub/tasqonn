@@ -1,12 +1,13 @@
 // Evidence upload + review routes. Uploads to Cloudinary (with SHA-256 duplicate detection).
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const multer = require("multer");
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
 const { v2: cloudinary } = require("cloudinary");
 const prisma = require("../prisma/client");
-const { requireAuth, requireRole } = require("../middleware/auth");
+const { requireAuth } = require("../middleware/auth");
 const {
   getTaskWithTeam,
   canAccessTeam,
@@ -23,12 +24,14 @@ const {
   verifyEvidenceFile,
 } = require("../services/anomalyService");
 const { cleanCommitLink } = require("../services/evidenceRules");
+const { detectFileType, canShowInline, ACCEPTED_DESCRIPTION } = require("../services/fileType");
 const { cleanExplanation, LENGTH_RULE } = require("../services/reviewText");
 const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
 const { runAutomation } = require("../services/automation");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 const UPLOAD_DIR = path.join(__dirname, "..", "uploads");
 const VALID_TYPES = ["SCREENSHOT", "DOCUMENT", "COMMIT_LINK", "VIDEO"];
@@ -71,6 +74,11 @@ router.post("/", upload.single("file"), async (req, res) => {
       return res.status(400).json({ error: "Enter an https link to a commit or pull request" });
     }
     if (!isLink && !req.file) return res.status(400).json({ error: "file is required" });
+    // The file's own bytes decide its type, never the name or type the browser sent.
+    const detectedType = isLink ? null : detectFileType(req.file.buffer, req.file.originalname);
+    if (!isLink && !detectedType) {
+      return res.status(400).json({ error: `This file type is not accepted. Upload ${ACCEPTED_DESCRIPTION}.` });
+    }
 
     const task = await getTaskWithTeam(Number(taskId));
     if (!task) return res.status(404).json({ error: "Task not found" });
@@ -114,8 +122,8 @@ router.post("/", upload.single("file"), async (req, res) => {
 
     // Slower checks (perceptual hash, EXIF) run in the background after we reply.
     if (!isLink) {
-      const { buffer, mimetype } = req.file;
-      enqueue("verify-evidence", () => verifyEvidenceFile(evidence.id, buffer, mimetype));
+      const { buffer } = req.file;
+      enqueue("verify-evidence", () => verifyEvidenceFile(evidence.id, buffer, detectedType));
     }
     await appendAudit({
       actorId: req.user.id,
@@ -266,12 +274,12 @@ async function reviewEvidence(req, res, newStatus) {
 }
 
 // PATCH /api/evidence/:id/approve -> supervisor marks evidence APPROVED.
-router.patch("/:id/approve", requireRole("SUPERVISOR", "ADMIN"), (req, res) =>
+router.patch("/:id/approve", (req, res) =>
   reviewEvidence(req, res, "APPROVED")
 );
 
 // PATCH /api/evidence/:id/reject { reason } -> supervisor marks evidence REJECTED.
-router.patch("/:id/reject", requireRole("SUPERVISOR", "ADMIN"), (req, res) =>
+router.patch("/:id/reject", (req, res) =>
   reviewEvidence(req, res, "REJECTED")
 );
 
@@ -290,7 +298,18 @@ router.get("/:id/file", async (req, res) => {
     if (!fs.existsSync(absolutePath)) {
       return res.status(404).json({ error: "File missing on server" });
     }
-    res.sendFile(absolutePath);
+    // Serve the type found in the file's bytes, not the one its name suggests, and let the
+    // browser show only images, PDFs and videos. Anything else (including files uploaded
+    // before this check existed, such as .html) is sent as a download, so it cannot run.
+    const buffer = fs.readFileSync(absolutePath);
+    const fileType = detectFileType(buffer, evidence.filePath);
+    const showInline = canShowInline(fileType);
+    res.set({
+      "Content-Type": showInline ? fileType : "application/octet-stream",
+      "Content-Disposition": showInline ? "inline" : `attachment; filename="${path.basename(evidence.filePath)}"`,
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.send(buffer);
   } catch (err) {
     console.error("send evidence file error:", err);
     res.status(500).json({ error: "Failed to load file" });
