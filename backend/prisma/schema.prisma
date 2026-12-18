@@ -92,6 +92,7 @@ model User {
   uploadedFiles   EvidenceFile[]
   skills          UserSkill[]
   notifications   Notification[]
+  runningTimer    RunningTimer?
 }
 
 model OtpCode {
@@ -137,11 +138,14 @@ model Project {
   githubWebhookSecret String?
   // When true, a task cannot be moved to DONE until it has evidence.
   enforceEvidence     Boolean @default(false)
+  // When true, the fixed rules in services/automation.js move cards for the team.
+  automationEnabled   Boolean @default(true)
 
   team         Team          @relation(fields: [teamId], references: [id], onDelete: Cascade)
   tasks        Task[]
   sprints      Sprint[]
   githubPullRequests GithubPullRequest[]
+  statusSnapshots    StatusSnapshot[]
 }
 
 model Sprint {
@@ -182,6 +186,24 @@ model Task {
   anomalies      AnomalyLog[]
   requiredSkills TaskSkill[]
   githubPullRequests GithubPullRequest[]
+  statusChanges  TaskStatusChange[]
+  runningTimers  RunningTimer[]
+}
+
+// One row every time a task changes column (and one when it is created, with fromStatus null).
+// Cycle time, lead time and time-per-column are all worked out from these rows.
+model TaskStatusChange {
+  id          Int         @id @default(autoincrement())
+  taskId      Int
+  fromStatus  TaskStatus? // null = the task was just created
+  toStatus    TaskStatus
+  changedById Int? // null when the system moved it (GitHub or an automation rule)
+  source      String      @default("USER") // "USER" | "GITHUB" | "AUTOMATION"
+  changedAt   DateTime    @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, changedAt])
 }
 
 model TimeLog {
@@ -192,9 +214,24 @@ model TimeLog {
   note     String?
   loggedAt DateTime @default(now())
   workDate String? // the day the work was done, "YYYY-MM-DD" (null on logs made before this existed)
+  source    String    @default("MANUAL") // "MANUAL" (typed in) or "TIMER" (start/stop timer)
+  startedAt DateTime? // timer logs only: when the timer was started
+  endedAt   DateTime? // timer logs only: when it was stopped
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// A timer that is running right now. Each person can run one timer at a time.
+// Stopping it turns it into a TimeLog with source "TIMER"; discarding it deletes it.
+model RunningTimer {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique
+  taskId    Int
+  startedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 }
 
 model EvidenceFile {
@@ -268,6 +305,22 @@ model WorkloadSnapshot {
   openTasks   Int
   hoursLogged Float
   capturedAt  DateTime @default(now())
+}
+
+// How many of a project's tasks were in each column on a day. One row per project per day,
+// refreshed by the hourly cron job; the cumulative flow diagram is drawn from these rows.
+model StatusSnapshot {
+  id         Int    @id @default(autoincrement())
+  projectId  Int
+  date       String // "YYYY-MM-DD" (UTC)
+  todo       Int
+  inProgress Int
+  inReview   Int
+  done       Int
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, date])
 }
 
 model Skill {
