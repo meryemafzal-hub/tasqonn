@@ -1,5 +1,7 @@
 // JWT authentication + role-based authorization middleware.
 const jwt = require("jsonwebtoken");
+const prisma = require("../prisma/client");
+const { tokenStillValid } = require("../services/session");
 
 // No fallback: a guessable default secret would let anyone forge tokens.
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -7,8 +9,26 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) {
   throw new Error("JWT_SECRET must be set in backend/.env and be at least 32 characters long");
 }
 
+// Turn a token into { id, role }, or null if it must be refused.
+// The role is read from the database, not the token, so a role change applies at once,
+// and tokens issued before a password reset stop working.
+async function userFromToken(token) {
+  let payload;
+  try {
+    payload = jwt.verify(token, JWT_SECRET);
+  } catch (err) {
+    return null;
+  }
+  const user = await prisma.user.findUnique({
+    where: { id: payload.id },
+    select: { id: true, role: true, sessionsValidFrom: true },
+  });
+  if (!user || !tokenStillValid(payload.iat, user.sessionsValidFrom)) return null;
+  return { id: user.id, role: user.role };
+}
+
 // Verify the "Authorization: Bearer <token>" header and attach req.user.
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   const header = req.headers.authorization || "";
   const [scheme, token] = header.split(" ");
 
@@ -17,12 +37,13 @@ function requireAuth(req, res, next) {
   }
 
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    // payload was signed with { id, role } in routes/auth.js
-    req.user = { id: payload.id, role: payload.role };
+    const user = await userFromToken(token);
+    if (!user) return res.status(401).json({ error: "Invalid or expired token" });
+    req.user = user;
     next();
   } catch (err) {
-    return res.status(401).json({ error: "Invalid or expired token" });
+    console.error("auth check error:", err);
+    return res.status(500).json({ error: "Could not check your login" });
   }
 }
 
@@ -36,4 +57,4 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { requireAuth, requireRole, JWT_SECRET };
+module.exports = { requireAuth, requireRole, userFromToken, JWT_SECRET };

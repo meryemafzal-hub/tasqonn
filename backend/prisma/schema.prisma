@@ -84,6 +84,8 @@ model User {
   isVerified       Boolean  @default(false)
   twoFactorEnabled Boolean  @default(false)
   githubLogin      String?  @unique // used to check that the PR author is the assignee
+  // Login tokens issued before this time are refused (set when the password is reset).
+  sessionsValidFrom DateTime?
   createdAt        DateTime @default(now())
 
   teamMemberships TeamMember[]

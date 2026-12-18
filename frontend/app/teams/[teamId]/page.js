@@ -61,7 +61,11 @@ export default function TeamPage({ params }) {
 
   const team = teamFetch.data;
   const user = typeof window !== "undefined" ? JSON.parse(localStorage.getItem("tasqon_user") || "null") : null;
-  const canManage = user && ["SUPERVISOR", "ADMIN"].includes(user.role);
+  // Same rule as canSuperviseTeam in the backend: ADMIN, or a SUPERVISOR inside this team.
+  const canManage =
+    !!user &&
+    (user.role === "ADMIN" ||
+      !!team?.members?.some((m) => m.userId === user.id && m.roleInTeam === "SUPERVISOR"));
 
   const crumb = [{ label: "Teams", href: "/dashboard" }, { label: team?.name || "Team" }];
 

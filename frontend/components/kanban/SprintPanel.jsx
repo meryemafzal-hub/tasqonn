@@ -27,8 +27,9 @@ export default function SprintPanel({ projectId, tasks, isTeamSupervisor, onTask
   const [burndown, setBurndown] = useState([]);
   const [name, setName] = useState("");
   const [goal, setGoal] = useState("");
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(
+  // Functions passed to useState run once, on the first render only.
+  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState(() =>
     new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   );
   const [creating, setCreating] = useState(false);

@@ -1,4 +1,5 @@
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const PDFDocument = require("pdfkit");
 const { stringify } = require("csv-stringify/sync");
 const prisma = require("../prisma/client");
@@ -7,6 +8,7 @@ const { canAccessTeam } = require("../services/access");
 const { isCountedEvidence } = require("../services/evidenceRules");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 router.use(requireAuth);
 
 async function loadProjectReportData(projectId) {

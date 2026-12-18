@@ -148,15 +148,15 @@ export function DonutChart({ segments, size = 190, thickness = 18, centerLabel =
     const r = (size - thickness) / 2 - 4;
     const c = 2 * Math.PI * r;
     const gap = 3;
-    let offset = 0;
+    // Where each segment starts on the ring: the sum of the segments before it.
+    const starts = segments.map((_, i) => segments.slice(0, i).reduce((sum, seg) => sum + (seg.value / total) * c, 0));
     const active = hover !== null ? segments[hover] : null;
     return (<div className="relative mx-auto" style={{ width: size, height: size }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(148,163,184,0.1)" strokeWidth={thickness}/>
         {segments.map((s, i) => {
             const len = Math.max(0, (s.value / total) * c - gap);
-            const dashOffset = -offset;
-            offset += (s.value / total) * c;
+            const dashOffset = -starts[i];
             return (<motion.circle key={s.label} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={s.color} strokeLinecap="butt" strokeDashoffset={dashOffset} initial={{ strokeDasharray: `0 ${c}` }} whileInView={{ strokeDasharray: `${len} ${c - len}` }} viewport={{ once: true }} animate={{ strokeWidth: hover === i ? thickness + 5 : thickness, opacity: hover === null || hover === i ? 1 : 0.4 }} transition={{ duration: 1.1, delay: i * 0.12, ease }} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} className="cursor-pointer"/>);
         })}
       </svg>

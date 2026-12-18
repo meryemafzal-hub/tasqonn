@@ -138,7 +138,11 @@ export default function TaskCard({ task, canDrag, onClick, overlay = false }) {
       </div>
     );
   }
+  // Hooks may not run after an early return, so the draggable card is its own component.
+  return <DraggableTaskCard task={task} canDrag={canDrag} onClick={onClick} />;
+}
 
+function DraggableTaskCard({ task, canDrag, onClick }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: task.id,
     disabled: !canDrag,

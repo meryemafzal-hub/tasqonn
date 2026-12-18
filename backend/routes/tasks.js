@@ -1,7 +1,8 @@
 // Task routes: list by project (with counts), create, view, update, delete.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
-const { requireAuth, requireRole } = require("../middleware/auth");
+const { requireAuth } = require("../middleware/auth");
 const { runAllRulesForTask, checkBulkClosure } = require("../services/anomalyService");
 const { verifyTaskGithub } = require("../services/githubVerification");
 const { enqueue } = require("../services/jobQueue");
@@ -23,6 +24,7 @@ const {
 } = require("../services/access");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 router.use(requireAuth);
 
@@ -120,8 +122,8 @@ router.get("/mine", async (req, res) => {
   }
 });
 
-// POST /api/tasks → create a task (supervisors only).
-router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+// POST /api/tasks → create a task (supervisors of the project's team only).
+router.post("/", async (req, res) => {
   try {
     const { title, description, priority, storyPoints, assignedToId, projectId, dueDate } = req.body;
 
@@ -368,8 +370,8 @@ router.patch("/:id", async (req, res) => {
   }
 });
 
-// DELETE /api/tasks/:id → supervisors only.
-router.delete("/:id", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+// DELETE /api/tasks/:id → supervisors of the task's team only.
+router.delete("/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
     const task = await getTaskWithTeam(id);

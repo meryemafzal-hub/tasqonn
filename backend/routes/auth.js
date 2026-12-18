@@ -5,7 +5,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const prisma = require("../prisma/client");
 const { JWT_SECRET, requireAuth } = require("../middleware/auth");
-const { sendOtpEmail } = require("../utils/mailer");
+const { sendOtpEmail, sendAccountExistsEmail } = require("../utils/mailer");
 const { rateLimit } = require("../middleware/rateLimit");
 
 const router = express.Router();
@@ -16,6 +16,16 @@ const SELF_SERVICE_ROLES = ["SUPERVISOR", "MEMBER"];
 
 // Max 10 attempts per 15 minutes per IP on routes that send or check codes/passwords.
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10 });
+
+// Same answer whether or not the email has an account, so these routes cannot be
+// used to find out who is registered.
+const SIGNUP_CODE_SENT = "If this email can be used, a verification code has been sent to it";
+const RESET_CODE_SENT = "If an account exists for this email, a reset code has been sent to it";
+
+// Emails must be plain text (a JSON object here would become a Prisma filter).
+function cleanEmail(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
 
 // crypto.randomInt is cryptographically secure (Math.random is predictable).
 function generateOtp() {
@@ -62,16 +72,20 @@ async function passTwoFactor(user, otp, res) {
 // POST /api/auth/send-otp
 router.post("/send-otp", authLimiter, async (req, res) => {
   try {
-    const { email, purpose = "SIGNUP" } = req.body;
+    const email = cleanEmail(req.body.email);
+    const { purpose = "SIGNUP" } = req.body;
     if (!email) {
       return res.status(400).json({ error: "email is required" });
     }
+    // Reset and 2FA codes are only sent by their own routes, after their own checks.
+    if (purpose !== "SIGNUP") {
+      return res.status(400).json({ error: "purpose must be SIGNUP" });
+    }
 
-    if (purpose === "SIGNUP") {
-      const existing = await prisma.user.findUnique({ where: { email } });
-      if (existing) {
-        return res.status(409).json({ error: "Email already in use" });
-      }
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      await sendAccountExistsEmail(email);
+      return res.json({ message: SIGNUP_CODE_SENT });
     }
 
     const code = generateOtp();
@@ -81,7 +95,7 @@ router.post("/send-otp", authLimiter, async (req, res) => {
     await prisma.otpCode.create({ data: { email, code, purpose, expiresAt } });
     await sendOtpEmail(email, code, purpose);
 
-    return res.json({ message: "OTP sent to email" });
+    return res.json({ message: SIGNUP_CODE_SENT });
   } catch (err) {
     console.error("send-otp error:", err);
     return res.status(500).json({ error: "Failed to send OTP" });
@@ -91,7 +105,8 @@ router.post("/send-otp", authLimiter, async (req, res) => {
 // POST /api/auth/signup
 router.post("/signup", authLimiter, async (req, res) => {
   try {
-    const { name, email, password, role, otp } = req.body;
+    const { name, password, role, otp } = req.body;
+    const email = cleanEmail(req.body.email);
 
     if (!name || !email || !password || !otp) {
       return res.status(400).json({ error: "name, email, password and otp are required" });
@@ -136,14 +151,14 @@ router.post("/signup", authLimiter, async (req, res) => {
 // POST /api/auth/forgot-password
 router.post("/forgot-password", authLimiter, async (req, res) => {
   try {
-    const { email } = req.body;
+    const email = cleanEmail(req.body.email);
     if (!email) {
       return res.status(400).json({ error: "email is required" });
     }
 
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
-      return res.status(404).json({ error: "No account found with that email" });
+      return res.json({ message: RESET_CODE_SENT });
     }
 
     const code = generateOtp();
@@ -155,7 +170,7 @@ router.post("/forgot-password", authLimiter, async (req, res) => {
     });
     await sendOtpEmail(email, code, "RESET_PASSWORD");
 
-    return res.json({ message: "Password reset OTP sent to email" });
+    return res.json({ message: RESET_CODE_SENT });
   } catch (err) {
     console.error("forgot-password error:", err);
     return res.status(500).json({ error: "Failed to send reset OTP" });
@@ -165,7 +180,8 @@ router.post("/forgot-password", authLimiter, async (req, res) => {
 // POST /api/auth/reset-password
 router.post("/reset-password", authLimiter, async (req, res) => {
   try {
-    const { email, otp, newPassword } = req.body;
+    const { otp, newPassword } = req.body;
+    const email = cleanEmail(req.body.email);
     if (!email || !otp || !newPassword) {
       return res.status(400).json({ error: "email, otp and newPassword are required" });
     }
@@ -177,10 +193,16 @@ router.post("/reset-password", authLimiter, async (req, res) => {
       return res.status(400).json({ error: "Invalid or expired OTP" });
     }
 
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      return res.status(400).json({ error: "Invalid or expired OTP" });
+    }
+
     const hashed = await bcrypt.hash(newPassword, 10);
     await prisma.user.update({
       where: { email },
-      data: { password: hashed },
+      // Log out every device: tokens issued before now stop working (see middleware/auth.js).
+      data: { password: hashed, sessionsValidFrom: new Date() },
     });
     await prisma.otpCode.deleteMany({ where: { email, purpose: "RESET_PASSWORD" } });
 
@@ -194,7 +216,8 @@ router.post("/reset-password", authLimiter, async (req, res) => {
 // POST /api/auth/login (supports optional 2FA email OTP)
 router.post("/login", authLimiter, async (req, res) => {
   try {
-    const { email, password, otp } = req.body;
+    const { password, otp } = req.body;
+    const email = cleanEmail(req.body.email);
 
     if (!email || !password) {
       return res.status(400).json({ error: "email and password are required" });

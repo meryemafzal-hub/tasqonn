@@ -28,4 +28,18 @@ async function sendOtpEmail(to, code, purpose) {
   });
 }
 
-module.exports = { sendOtpEmail };
+// Sent instead of a signup code when the email already has an account. The API gives the
+// same answer either way, so nobody can use signup to find out who has an account.
+async function sendAccountExistsEmail(to) {
+  await transporter.sendMail({
+    from: `"TasqOn" <${process.env.EMAIL_USER}>`,
+    to,
+    subject: "TasqOn — You already have an account",
+    text:
+      "Someone tried to sign up to TasqOn with this email address, but it already has an account.\n\n" +
+      "If it was you, log in instead, or use \"Forgot password\" on the login page.\n" +
+      "If it was not you, you can ignore this email.",
+  });
+}
+
+module.exports = { sendOtpEmail, sendAccountExistsEmail };

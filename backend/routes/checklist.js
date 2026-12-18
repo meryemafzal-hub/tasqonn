@@ -1,12 +1,14 @@
 // Checklist routes: add an item to a task, tick / untick or rename it, delete it.
 // Items are listed with the task itself (GET /api/tasks/:id), so there is no list route.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
 const { getTaskWithTeam, canAccessTeam, canSuperviseTeam } = require("../services/access");
 const { checkItemText, canEditChecklist, nextPosition } = require("../services/checklist");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 router.use(requireAuth);
 

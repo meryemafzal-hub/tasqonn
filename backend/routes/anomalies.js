@@ -1,7 +1,8 @@
 // Anomaly listing + resolution routes.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
-const { requireAuth, requireRole } = require("../middleware/auth");
+const { requireAuth } = require("../middleware/auth");
 const {
   supervisedTeamIds,
   canAccessTeam,
@@ -18,6 +19,7 @@ const { cleanExplanation, LENGTH_RULE } = require("../services/reviewText");
 const VALID_RESOLUTIONS = ["TRUE_POSITIVE", "FALSE_POSITIVE"];
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 router.use(requireAuth);
 
@@ -106,7 +108,7 @@ router.get("/mine", async (req, res) => {
 
 // PATCH /api/anomalies/:id/resolve → supervisor marks an anomaly resolved.
 // Nobody may close a flag on their own task; another supervisor or an ADMIN must do it.
-router.patch("/:id/resolve", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+router.patch("/:id/resolve", async (req, res) => {
   try {
     const anomaly = await prisma.anomalyLog.findUnique({
       where: { id: Number(req.params.id) },
@@ -236,12 +238,16 @@ router.post("/:id/appeal", async (req, res) => {
 });
 
 // POST /api/anomalies/scan-idle -> run IDLE_MEMBER scan on demand.
-router.post("/scan-idle", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+router.post("/scan-idle", async (req, res) => {
   try {
+    // Allowed for ADMIN and for anyone who supervises at least one team.
+    const teamIds = await supervisedTeamIds(req.user.id);
+    if (req.user.role !== "ADMIN" && teamIds.length === 0) {
+      return res.status(403).json({ error: "Only a team supervisor can run the idle scan" });
+    }
     const flagged = await checkIdleMembers();
 
     // The scan covers every team, but only report back the ones this user supervises.
-    const teamIds = await supervisedTeamIds(req.user.id);
     const mine = await prisma.anomalyLog.findMany({
       where: {
         id: { in: flagged.map((a) => a.id) },

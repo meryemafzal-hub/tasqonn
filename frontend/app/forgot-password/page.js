@@ -31,7 +31,7 @@ export default function ForgotPasswordPage() {
     setError("");
     try {
       await api.post("/auth/forgot-password", { email: email.trim() });
-      toast.success("Password reset OTP sent to your email.");
+      toast.success("If an account exists for this email, a reset code has been sent to it.");
       setStep(2);
     } catch (err) {
       setError(err?.response?.data?.error || "Failed to send reset code.");

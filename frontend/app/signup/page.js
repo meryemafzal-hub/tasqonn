@@ -82,7 +82,7 @@ export default function SignupPage() {
       if (!otpSent) {
         await api.post("/auth/send-otp", { email: values.email, purpose: "SIGNUP" });
         setOtpSent(true);
-        toast.success("Verification code sent to your email.");
+        toast.success("Check your email. If you already have an account, we sent a note telling you so.");
       } else {
         if (!otp.trim()) {
           setFormError("Please enter the 6-digit verification code.");

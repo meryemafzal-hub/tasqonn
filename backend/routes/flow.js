@@ -1,5 +1,6 @@
 // Flow analytics for a project: cycle time, lead time and time per column.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
 const { canAccessTeam, getProjectTeamId } = require("../services/access");
@@ -9,6 +10,7 @@ const { captureProjectSnapshot } = require("../services/taskStatus");
 const CFD_DAYS = 30;
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 router.use(requireAuth);
 

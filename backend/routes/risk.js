@@ -1,14 +1,16 @@
 // Risk score routes: per-task and per-member scores for a project, with reasons.
 // Only supervisors of the project's team (or ADMIN) may see them.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
-const { requireAuth, requireRole } = require("../middleware/auth");
+const { requireAuth } = require("../middleware/auth");
 const { canSuperviseTeam, getProjectTeamId } = require("../services/access");
 const { COUNTED_EVIDENCE } = require("../services/evidenceRules");
 const { scoreTask, scoreMembers, teamWorkloadSkew } = require("../services/riskScoring");
 
 const router = express.Router();
-router.use(requireAuth, requireRole("SUPERVISOR", "ADMIN"));
+addIdChecks(router); // ":id"-style parameters must be whole numbers
+router.use(requireAuth);
 
 // GET /api/risk/project/:projectId
 router.get("/project/:projectId", async (req, res) => {

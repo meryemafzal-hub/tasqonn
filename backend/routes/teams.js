@@ -1,10 +1,12 @@
 // Team routes: list my teams, create a team, view a team, add members.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { canAccessTeam, canSuperviseTeam } = require("../services/access");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 // All team routes need a logged-in user.
 router.use(requireAuth);
@@ -80,7 +82,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // POST /api/teams/:id/members → add a user to the team.
-router.post("/:id/members", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+router.post("/:id/members", async (req, res) => {
   try {
     const teamId = Number(req.params.id);
     const { userId, roleInTeam } = req.body;

@@ -1,20 +1,28 @@
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
-const { requireAuth, requireRole } = require("../middleware/auth");
-const { getTaskWithTeam, canSuperviseTeam } = require("../services/access");
+const { requireAuth } = require("../middleware/auth");
+const { getTaskWithTeam, canSuperviseTeam, accessibleTeamIds } = require("../services/access");
 const { rankCandidates, explainChoice, MIN_LEVEL, MAX_LEVEL } = require("../services/autoAssign");
 const { appendAudit } = require("../services/audit");
 const { notify } = require("../services/notifications");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 router.use(requireAuth);
 
-// GET /api/skills -> list all skills with users & tasks count
+// GET /api/skills -> list all skills, each with the people who have it.
+// Only people who share a team with the caller are listed (ADMIN sees everyone).
 router.get("/", async (req, res) => {
   try {
+    const teamIds = await accessibleTeamIds(req.user);
+    const visibleUsers = teamIds ? { user: { teamMemberships: { some: { teamId: { in: teamIds } } } } } : undefined;
     const skills = await prisma.skill.findMany({
       include: {
-        users: { include: { user: { select: { id: true, name: true, role: true } } } },
+        users: {
+          where: visibleUsers,
+          include: { user: { select: { id: true, name: true, role: true } } },
+        },
       },
       orderBy: { name: "asc" },
     });
@@ -117,7 +125,7 @@ router.delete("/user/:skillId", async (req, res) => {
 });
 
 // POST /api/skills/task/:taskId -> set required skills on a task
-router.post("/task/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
+router.post("/task/:taskId", async (req, res) => {
   try {
     const taskId = Number(req.params.taskId);
     const { skillNames = [] } = req.body;
@@ -154,7 +162,7 @@ router.post("/task/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (req, res
 });
 
 // POST /api/skills/auto-assign/:taskId -> assign task to best-matching team member by skill & lowest workload
-router.post("/auto-assign/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
+router.post("/auto-assign/:taskId", async (req, res) => {
   try {
     const taskId = Number(req.params.taskId);
     const task = await prisma.task.findUnique({

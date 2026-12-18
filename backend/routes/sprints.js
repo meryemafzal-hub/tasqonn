@@ -1,6 +1,7 @@
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
-const { requireAuth, requireRole } = require("../middleware/auth");
+const { requireAuth } = require("../middleware/auth");
 const {
   canAccessTeam,
   canSuperviseTeam,
@@ -20,6 +21,7 @@ async function getSprintTeamId(sprintId) {
 }
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 router.use(requireAuth);
 
 // GET /api/sprints?projectId=... -> list sprints for a project with their tasks
@@ -56,7 +58,7 @@ router.get("/", async (req, res) => {
 });
 
 // POST /api/sprints -> create a sprint
-router.post("/", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
+router.post("/", async (req, res) => {
   try {
     const { name, goal, projectId, startDate, endDate, status } = req.body;
     if (!name || !projectId || !startDate || !endDate) {
@@ -85,7 +87,7 @@ router.post("/", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
 });
 
 // PATCH /api/sprints/:id -> update sprint status/details
-router.patch("/:id", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
+router.patch("/:id", async (req, res) => {
   try {
     const { name, goal, status, startDate, endDate } = req.body;
     const teamId = await getSprintTeamId(Number(req.params.id));
@@ -112,7 +114,7 @@ router.patch("/:id", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
 });
 
 // PATCH /api/sprints/:id/assign-task -> assign or remove a task (sprintId null = backlog)
-router.patch("/:id/assign-task", requireRole("ADMIN", "SUPERVISOR"), async (req, res) => {
+router.patch("/:id/assign-task", async (req, res) => {
   try {
     const { taskId } = req.body;
     if (!taskId) return res.status(400).json({ error: "taskId is required" });

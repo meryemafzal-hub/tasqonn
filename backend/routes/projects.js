@@ -1,12 +1,14 @@
 // Project routes: list by team, create, view with team + members.
 const express = require("express");
+const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const crypto = require("crypto");
-const { requireAuth, requireRole } = require("../middleware/auth");
+const { requireAuth } = require("../middleware/auth");
 const { canAccessTeam, canSuperviseTeam, accessibleTeamIds } = require("../services/access");
 const { AUTOMATION_RULES } = require("../services/automation");
 
 const router = express.Router();
+addIdChecks(router); // ":id"-style parameters must be whole numbers
 
 // Never send the webhook secret to the browser; say whether one exists instead.
 function publicProject(project) {
@@ -47,7 +49,7 @@ router.get("/", async (req, res) => {
 });
 
 // POST /api/projects → create a project inside a team.
-router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+router.post("/", async (req, res) => {
   try {
     const { name, description, teamId } = req.body;
     if (!name || !teamId) {
@@ -118,7 +120,7 @@ router.get("/:id", async (req, res) => {
 // PATCH /api/projects/:id/settings → GitHub repo + "evidence required" switch (team supervisor only).
 // Body: { githubRepo?: "owner/name", enforceEvidence?: boolean, automationEnabled?: boolean, regenerateSecret?: boolean }
 // A newly generated webhook secret is returned ONCE; paste it into the GitHub webhook settings.
-router.patch("/:id/settings", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
+router.patch("/:id/settings", async (req, res) => {
   try {
     const id = Number(req.params.id);
     const project = await prisma.project.findUnique({ where: { id } });
