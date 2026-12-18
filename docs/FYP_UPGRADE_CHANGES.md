@@ -114,7 +114,7 @@ UPDATE "AnomalyLog" SET score = 85 WHERE type = 'DUPLICATE_UPLOAD' AND score IS 
 
 **After pulling:** run `npx prisma db push` (adds the `Notification` table).
 
-## 8. Comments on tasks (branch `task-comments`)
+## 10. Comments on tasks (branch `task-comments`)
 
 First item from the Trello gap analysis.
 
