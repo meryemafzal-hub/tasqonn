@@ -3,6 +3,8 @@
 const prisma = require("../prisma/client");
 const { appendAudit } = require("./audit");
 const { emitActivity } = require("./activityFeed");
+const { toDateText } = require("./workDate");
+const { countByStatus } = require("./flow");
 
 // Write one TaskStatusChange row. fromStatus is null when the task has just been created.
 async function recordStatusChange({ taskId, fromStatus, toStatus, changedById = null, source = "USER" }) {
@@ -46,7 +48,27 @@ async function moveTaskBySystem({ taskId, toStatus, source, actorName, reason, i
   return updated;
 }
 
+// Save today's column counts for one project: one row per project per day, refreshed in place,
+// so the last value of the day is the one that stays.
+async function captureProjectSnapshot(projectId, now = new Date()) {
+  const tasks = await prisma.task.findMany({ where: { projectId }, select: { status: true } });
+  const counts = countByStatus(tasks.map((t) => t.status));
+  const date = toDateText(now);
+  return prisma.statusSnapshot.upsert({
+    where: { projectId_date: { projectId, date } },
+    update: counts,
+    create: { projectId, date, ...counts },
+  });
+}
+
+async function captureAllProjectSnapshots() {
+  const projects = await prisma.project.findMany({ select: { id: true } });
+  for (const p of projects) await captureProjectSnapshot(p.id);
+}
+
 module.exports = {
+  captureProjectSnapshot,
+  captureAllProjectSnapshots,
   recordStatusChange,
   moveTaskBySystem,
 };

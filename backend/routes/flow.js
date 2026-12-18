@@ -3,13 +3,17 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
 const { canAccessTeam, getProjectTeamId } = require("../services/access");
-const { summarizeFlow } = require("../services/flow");
+const { summarizeFlow, cumulativeFlowSeries } = require("../services/flow");
+const { captureProjectSnapshot } = require("../services/taskStatus");
+
+const CFD_DAYS = 30;
 
 const router = express.Router();
 
 router.use(requireAuth);
 
-// GET /api/flow/project/:projectId -> averages, time per column and the tasks stuck longest.
+// GET /api/flow/project/:projectId -> averages, time per column, the tasks stuck longest,
+// and the cumulative flow diagram (column counts per day, last 30 days).
 router.get("/project/:projectId", async (req, res) => {
   try {
     const projectId = Number(req.params.projectId);
@@ -29,7 +33,15 @@ router.get("/project/:projectId", async (req, res) => {
       },
     });
 
-    res.json({ summary: summarizeFlow(tasks) });
+    // Refresh today's row first so the last point of the diagram is live.
+    await captureProjectSnapshot(projectId);
+    const snapshots = await prisma.statusSnapshot.findMany({
+      where: { projectId },
+      orderBy: { date: "desc" },
+      take: CFD_DAYS,
+    });
+
+    res.json({ summary: summarizeFlow(tasks), cfd: cumulativeFlowSeries(snapshots) });
   } catch (err) {
     console.error("flow summary error:", err);
     res.status(500).json({ error: "Failed to build flow metrics" });

@@ -1,13 +1,35 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import {
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+} from "recharts";
 
 import api from "@/lib/api";
 import { STATUS_META, fmtDuration } from "@/lib/ui";
+import { Button } from "@/components/ui/button";
 
 // Chart colour for a single series (validated categorical slot 1, dark surface).
 const BAR_COLOR = "#338ced";
+
+// Cumulative flow bands, bottom to top. Colours are the validated categorical slots 1-4 for the
+// dark surface, in stacking order (each adjacent pair passes the colour-blind separation check).
+const CFD_BANDS = [
+  { key: "done", label: "Done", color: "#338ced" },
+  { key: "inReview", label: "In Review", color: "#e76624" },
+  { key: "inProgress", label: "In Progress", color: "#00a888" },
+  { key: "todo", label: "To Do", color: "#d28e05" },
+];
+const SURFACE = "#0c1018";
 
 const TOOLTIP_STYLE = {
   backgroundColor: "#0c1018",
@@ -30,6 +52,7 @@ function StatTile({ label, value, hint }) {
 export default function FlowPanel({ projectId, onTaskClick }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [showTable, setShowTable] = useState(false);
 
   useEffect(() => {
     api
@@ -77,6 +100,75 @@ export default function FlowPanel({ projectId, onTaskClick }) {
             </BarChart>
           </ResponsiveContainer>
         </div>
+      </div>
+
+      <div className="glass rounded-2xl p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-semibold text-white">Cumulative flow</h2>
+            <p className="text-xs text-slate-400">
+              Tasks in each column per day. A band that keeps getting wider is a bottleneck.
+            </p>
+          </div>
+          {data.cfd.length > 0 && (
+            <Button size="sm" variant="ghost" onClick={() => setShowTable((v) => !v)}>
+              {showTable ? "Show chart" : "Show table"}
+            </Button>
+          )}
+        </div>
+        {data.cfd.length < 2 ? (
+          <p className="mt-3 text-xs text-slate-500">
+            The diagram needs at least two days of data. A snapshot is saved every hour, so check back tomorrow.
+          </p>
+        ) : showTable ? (
+          <div className="mt-3 max-h-72 overflow-y-auto">
+            <table className="w-full text-xs">
+              <thead className="text-slate-400">
+                <tr>
+                  <th className="py-1 text-left font-medium">Day</th>
+                  {[...CFD_BANDS].reverse().map((b) => (
+                    <th key={b.key} className="py-1 text-right font-medium">{b.label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="font-mono text-slate-200">
+                {data.cfd.map((row) => (
+                  <tr key={row.date} className="border-t border-white/5">
+                    <td className="py-1">{row.date}</td>
+                    {[...CFD_BANDS].reverse().map((b) => (
+                      <td key={b.key} className="py-1 text-right tabular-nums">{row[b.key]}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="mt-4 h-72">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={data.cfd}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" vertical={false} />
+                <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} tickFormatter={(d) => d.slice(5)} />
+                <YAxis stroke="#94a3b8" fontSize={11} allowDecimals={false} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} itemStyle={{ color: "#e2e8f0" }} />
+                <Legend wrapperStyle={{ fontSize: 12, color: "#cbd5e1" }} />
+                {CFD_BANDS.map((b) => (
+                  <Area
+                    key={b.key}
+                    type="monotone"
+                    dataKey={b.key}
+                    name={b.label}
+                    stackId="flow"
+                    fill={b.color}
+                    fillOpacity={0.85}
+                    stroke={SURFACE}
+                    strokeWidth={2}
+                  />
+                ))}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        )}
       </div>
 
       <div className="glass rounded-2xl p-5">

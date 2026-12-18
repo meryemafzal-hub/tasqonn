@@ -2,6 +2,7 @@
 // Run with: npx prisma db push --force-reset && npm run seed
 const bcrypt = require("bcryptjs");
 const prisma = require("./client");
+const { statusAt, countByStatus } = require("../services/flow");
 
 // Wipe existing rows so the seed is idempotent (safe to re-run without a
 // destructive `db push --force-reset`). Children first to respect FKs.
@@ -130,6 +131,39 @@ async function main() {
       { title: "Store listing assets", status: "TODO", priority: "LOW", assignedToId: null, dueDate: day(8) },
     ].map((t) => prisma.task.create({ data: { ...t, projectId: mobileApp.id } }))
   );
+
+  // ---------- Status history + daily snapshots (Flow tab and cumulative flow diagram) ----------
+  // Demo data: each task walks To Do -> In Progress -> In Review -> Done up to its seeded status,
+  // starting 10-14 days ago, so cycle time, lead time and the flow diagram have something to show.
+  const ORDER = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
+  const HOUR = 60 * 60 * 1000;
+  const allTasks = [...webTasks, ...mobileTasks];
+  for (const [i, task] of allTasks.entries()) {
+    const createdAt = new Date(Date.now() - (14 - (i % 5)) * 24 * HOUR);
+    const steps = ORDER.slice(0, ORDER.indexOf(task.status) + 1);
+    let at = createdAt;
+    const rows = steps.map((toStatus, s) => {
+      if (s > 0) at = new Date(at.getTime() + (30 + (i % 3) * 12 + s * 6) * HOUR);
+      return { taskId: task.id, fromStatus: s === 0 ? null : steps[s - 1], toStatus, changedAt: at };
+    });
+    await prisma.taskStatusChange.createMany({ data: rows });
+    await prisma.task.update({
+      where: { id: task.id },
+      data: { createdAt, completedAt: task.status === "DONE" ? at : null },
+    });
+    task.history = rows;
+  }
+
+  // One snapshot per project per day for the last 14 days, worked out from that history.
+  for (const [project, tasks] of [[website, webTasks], [mobileApp, mobileTasks]]) {
+    for (let d = 13; d >= 0; d--) {
+      const endOfDay = new Date(day(-d).getTime() + 24 * HOUR - 1);
+      const statuses = tasks.map((t) => statusAt(t.history, endOfDay)).filter(Boolean);
+      await prisma.statusSnapshot.create({
+        data: { projectId: project.id, date: endOfDay.toISOString().slice(0, 10), ...countByStatus(statuses) },
+      });
+    }
+  }
 
   // ---------- Time logs (make the chart interesting) ----------
   // ayesha > 45h (red), hamza ~35h (amber), bilal < 20h (green).

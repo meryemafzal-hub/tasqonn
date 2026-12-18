@@ -2,6 +2,7 @@ const cron = require("node-cron");
 const prisma = require("../prisma/client");
 const { checkIdleMembers } = require("./anomalyService");
 const { notifyDueSoon } = require("./notifications");
+const { captureAllProjectSnapshots } = require("./taskStatus");
 
 async function captureWorkloadSnapshots() {
   const users = await prisma.user.findMany({ select: { id: true } });
@@ -32,6 +33,7 @@ function startCronJobs() {
   cron.schedule("0 * * * *", async () => {
     try {
       await captureWorkloadSnapshots();
+      await captureAllProjectSnapshots(); // daily column counts for the cumulative flow diagram
       await checkIdleMembers();
       await notifyDueSoon();
     } catch (err) {
