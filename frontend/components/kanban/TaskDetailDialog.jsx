@@ -348,7 +348,7 @@ export default function TaskDetailDialog({
                       onClick={async () => {
                         try {
                           const { data } = await api.post(`/skills/auto-assign/${detail.id}`);
-                          toast.success(`Auto-assigned to ${data.matchedUser.name}`);
+                          toast.success(`Auto-assigned to ${data.matchedUser.name}`, { description: data.reason });
                           refresh();
                         } catch (err) {
                           toast.error(err?.response?.data?.error || "Auto-assign failed");
