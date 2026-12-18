@@ -24,6 +24,7 @@ const riskRoutes = require("./routes/risk");
 const notificationRoutes = require("./routes/notifications");
 const flowRoutes = require("./routes/flow");
 const commentRoutes = require("./routes/comments");
+const checklistRoutes = require("./routes/checklist");
 const jwt = require("jsonwebtoken");
 const { JWT_SECRET } = require("./middleware/auth");
 const { memberTeamIds } = require("./services/access");
@@ -74,6 +75,7 @@ app.use("/api/risk", riskRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/flow", flowRoutes);
 app.use("/api/comments", commentRoutes);
+app.use("/api/checklist", checklistRoutes);
 
 // ---------- HTTP + Socket.io server ----------
 // Socket.io is wired up so the instance exists, but Part 1 does not push a

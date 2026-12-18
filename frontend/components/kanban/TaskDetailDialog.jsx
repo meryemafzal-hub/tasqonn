@@ -23,6 +23,8 @@ import {
   AlertCircle,
   MessageSquare,
   Trash2,
+  Square,
+  CheckSquare,
 } from "lucide-react";
 
 import api, { errorInfo } from "@/lib/api";
@@ -296,6 +298,13 @@ export default function TaskDetailDialog({
                 </p>
               </section>
 
+              <ChecklistSection
+                taskId={detail.id}
+                items={detail.checklistItems || []}
+                canEdit={isAssignee || isTeamSupervisor}
+                onChanged={refresh}
+              />
+
               {visibleAnomalies.length > 0 && (
                 <AnomaliesSection anomalies={visibleAnomalies} isAssignee={isAssignee} isTeamSupervisor={isTeamSupervisor} onChanged={refresh} />
               )}
@@ -403,6 +412,135 @@ export default function TaskDetailDialog({
         ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ---------- Checklist ----------
+const MAX_ITEM_LENGTH = 300; // same limit as backend/services/checklist.js
+
+function ChecklistSection({ taskId, items, canEdit, onChanged }) {
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+  const [formError, setFormError] = useState("");
+
+  // Other team members see nothing until there is something to show.
+  if (!canEdit && items.length === 0) return null;
+
+  const done = items.filter((i) => i.done).length;
+  const percent = items.length ? Math.round((done / items.length) * 100) : 0;
+
+  async function handleAdd(e) {
+    e.preventDefault();
+    if (!text.trim()) {
+      setFormError("Write the item first.");
+      return;
+    }
+    setSaving(true);
+    setFormError("");
+    try {
+      await api.post("/checklist", { taskId, text });
+      setText("");
+      onChanged();
+    } catch (err) {
+      setFormError(err?.response?.data?.error || "Couldn't add the item. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleToggle(item) {
+    setBusyId(item.id);
+    try {
+      await api.patch(`/checklist/${item.id}`, { done: !item.done });
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Couldn't update the item.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDelete(item) {
+    setBusyId(item.id);
+    try {
+      await api.delete(`/checklist/${item.id}`);
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Couldn't delete the item.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <section>
+      <SectionLabel>Checklist{items.length > 0 ? ` · ${done}/${items.length}` : ""}</SectionLabel>
+
+      {items.length > 0 && (
+        <div className="mb-3 flex items-center gap-2">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/10">
+            <div
+              className={cn("h-full rounded-full transition-all", percent === 100 ? "bg-emerald-500" : "bg-sky-500")}
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+          <span className="w-9 text-right font-mono text-xs tabular-nums text-muted-foreground">{percent}%</span>
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <ul className="mb-3 flex flex-col gap-1">
+          {items.map((item) => (
+            <li key={item.id} className="group flex items-start gap-2 rounded-lg px-1 py-1 hover:bg-foreground/[0.03]">
+              <button
+                type="button"
+                onClick={() => handleToggle(item)}
+                disabled={!canEdit || busyId === item.id}
+                className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-70"
+                aria-label={item.done ? `Untick: ${item.text}` : `Tick: ${item.text}`}
+              >
+                {item.done ? <CheckSquare className="h-4 w-4 text-emerald-400" /> : <Square className="h-4 w-4" />}
+              </button>
+              <span className={cn("min-w-0 flex-1 break-words text-sm", item.done && "text-muted-foreground line-through")}>
+                {item.text}
+              </span>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => handleDelete(item)}
+                  disabled={busyId === item.id}
+                  className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 hover:text-rose-300 focus:opacity-100 group-hover:opacity-100 disabled:opacity-50"
+                  aria-label={`Delete: ${item.text}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {canEdit && (
+        <form onSubmit={handleAdd} className="grid gap-2">
+          <FormError message={formError} />
+          <div className="flex items-center gap-2">
+            <Input
+              placeholder="Add an item…"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={MAX_ITEM_LENGTH}
+              className="h-8 text-sm"
+              aria-label="New checklist item"
+            />
+            <Button type="submit" size="sm" variant="outline" disabled={saving}>
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+              Add
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }
 

@@ -99,6 +99,7 @@ A full click-by-click walkthrough for the defense is in **[docs/DEMO_SCRIPT.md](
 - Skill-based auto-assignment: a weighted sum model over two normalised criteria, `0.7 × skill match − 0.3 × workload` (skill levels 1-5; workload relative to the busiest team member). The supervisor sees why the person was chosen
 - Time logging, evidence upload with supervisor approve / reject (nobody can review their own evidence)
 - Comments on tasks: anyone in the team can comment; the assignee and earlier commenters are notified; the author or a team supervisor can delete a comment (the deleted text stays in the audit log). The card shows the comment count
+- Checklists on tasks: the assignee or a team supervisor adds, ticks and deletes items; the rest of the team can see them. The task dialog shows a progress bar and the card shows `done/total`
 
 **Verification and integrity**
 - Rules: `NO_EVIDENCE`, `SPEED_ANOMALY`, `DUPLICATE_UPLOAD` (exact SHA-256 and perceptual near-duplicate), `IDLE_MEMBER`, `BULK_CLOSURE`, `EVIDENCE_PREDATES_TASK` (EXIF date), `DAILY_HOURS_LIMIT` (over 12h claimed for one day), `UNSUPPORTED_HOURS` (4h+ on a finished task with no evidence and no pull request)

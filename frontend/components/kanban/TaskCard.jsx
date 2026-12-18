@@ -2,7 +2,7 @@
 
 import { useDraggable } from "@dnd-kit/core";
 import { motion } from "framer-motion";
-import { Calendar, AlertTriangle, Paperclip, CheckCircle2, MessageSquare } from "lucide-react";
+import { Calendar, AlertTriangle, Paperclip, CheckCircle2, MessageSquare, ListChecks } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { PRIORITY_META } from "@/lib/ui";
@@ -67,6 +67,21 @@ function CardBody({ task, overlay }) {
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
               <Paperclip className="h-2.5 w-2.5" />
               {task.evidenceCount}
+            </span>
+          )}
+
+          {task.checklist?.total > 0 && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium",
+                task.checklist.done === task.checklist.total
+                  ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                  : "border-border text-muted-foreground"
+              )}
+              title="Checklist"
+            >
+              <ListChecks className="h-2.5 w-2.5" />
+              {task.checklist.done}/{task.checklist.total}
             </span>
           )}
 
