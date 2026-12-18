@@ -26,6 +26,8 @@ import SprintPanel from "@/components/kanban/SprintPanel";
 import IntegrityPanel from "@/components/kanban/IntegrityPanel";
 import FlowPanel from "@/components/kanban/FlowPanel";
 import CalendarPanel from "@/components/kanban/CalendarPanel";
+import BoardFilters from "@/components/kanban/BoardFilters";
+import { EMPTY_FILTER, matchesFilter } from "@/lib/labels";
 import { Download } from "lucide-react";
 
 const STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
@@ -43,6 +45,8 @@ export default function ProjectBoardPage({ params }) {
   const [selectedTask, setSelectedTask] = useState(null);
   const [activeTask, setActiveTask] = useState(null);
   const [activeTab, setActiveTab] = useState("board");
+  const [labels, setLabels] = useState([]); // the project's labels
+  const [filter, setFilter] = useState(EMPTY_FILTER);
 
   async function downloadReport(format) {
     try {
@@ -76,12 +80,14 @@ export default function ProjectBoardPage({ params }) {
   async function fetchAll() {
     setError(null);
     try {
-      const [projectRes, taskRes] = await Promise.all([
+      const [projectRes, taskRes, labelRes] = await Promise.all([
         api.get(`/projects/${projectId}`),
         api.get(`/tasks?projectId=${projectId}`),
+        api.get(`/labels?projectId=${projectId}`),
       ]);
       setProject(projectRes.data);
       setTasks(taskRes.data);
+      setLabels(labelRes.data);
     } catch (err) {
       setError(errorInfo(err));
     } finally {
@@ -187,6 +193,9 @@ export default function ProjectBoardPage({ params }) {
   const completionPercent = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : 0;
   const totalEvidence = tasks.reduce((acc, t) => acc + (t.evidenceCount || 0), 0);
   const activeAnomalies = tasks.reduce((acc, t) => acc + (t.unresolvedAnomalyCount || 0), 0);
+  // The filter only changes what the board and calendar show; the header numbers use every task.
+  const visibleTasks = tasks.filter((t) => matchesFilter(t, filter));
+  const showFilters = activeTab === "board" || activeTab === "calendar";
 
   return (
     <AppShell breadcrumb={breadcrumb}>
@@ -285,10 +294,21 @@ export default function ProjectBoardPage({ params }) {
         </div>
       </div>
 
+      {showFilters && (
+        <BoardFilters
+          filter={filter}
+          onChange={setFilter}
+          members={project.team.members}
+          labels={labels}
+          shown={visibleTasks.length}
+          total={tasks.length}
+        />
+      )}
+
       {activeTab === "integrity" && isTeamSupervisor ? (
         <IntegrityPanel project={project} onProjectChanged={fetchAll} />
       ) : activeTab === "calendar" ? (
-        <CalendarPanel tasks={tasks} onTaskClick={(task) => setSelectedTask(task)} />
+        <CalendarPanel tasks={visibleTasks} onTaskClick={(task) => setSelectedTask(task)} />
       ) : activeTab === "flow" ? (
         <FlowPanel projectId={project.id} onTaskClick={(task) => setSelectedTask(task)} />
       ) : activeTab === "sprints" ? (
@@ -309,7 +329,7 @@ export default function ProjectBoardPage({ params }) {
               <KanbanColumn
                 key={status}
                 status={status}
-                tasks={tasks.filter((t) => t.status === status)}
+                tasks={visibleTasks.filter((t) => t.status === status)}
                 canDragTask={canDragTask}
                 activeTask={activeTask}
                 onTaskClick={(task) => setSelectedTask(task)}
@@ -330,6 +350,8 @@ export default function ProjectBoardPage({ params }) {
         currentUser={user}
         isTeamSupervisor={isTeamSupervisor}
         projectName={project.name}
+        projectId={project.id}
+        projectLabels={labels}
         onChanged={fetchAll}
       />
     </AppShell>

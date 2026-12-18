@@ -13,6 +13,7 @@ const { recordStatusChange } = require("../services/taskStatus");
 const { flowTimes } = require("../services/flow");
 const { notifyReviewersOnReview } = require("../services/automation");
 const { checklistProgress } = require("../services/checklist");
+const { flattenLabels } = require("../services/labels");
 const {
   getTaskWithTeam,
   canAccessTeam,
@@ -63,6 +64,7 @@ router.get("/", async (req, res) => {
       include: {
         assignedTo: { select: { id: true, name: true } },
         checklistItems: { select: { done: true } },
+        labels: { include: { label: true } },
         _count: {
           select: {
             evidence: { where: COUNTED_EVIDENCE },
@@ -75,8 +77,9 @@ router.get("/", async (req, res) => {
     });
 
     // Flatten _count into friendlier field names for the frontend.
-    const shaped = tasks.map(({ _count, checklistItems, ...task }) => ({
+    const shaped = tasks.map(({ _count, checklistItems, labels, ...task }) => ({
       ...task,
+      labels: flattenLabels(labels), // [{ id, name, color }]
       evidenceCount: _count.evidence,
       unresolvedAnomalyCount: _count.anomalies,
       commentCount: _count.comments,
@@ -202,6 +205,7 @@ router.get("/:id", async (req, res) => {
           orderBy: { createdAt: "asc" },
         },
         checklistItems: { orderBy: { position: "asc" } },
+        labels: { include: { label: true } },
       },
     });
 
@@ -212,7 +216,7 @@ router.get("/:id", async (req, res) => {
       return res.status(403).json({ error: "Forbidden: not your team" });
     }
     // flow is null for tasks created before status history was recorded.
-    res.json({ ...task, flow: flowTimes(task.statusChanges) });
+    res.json({ ...task, labels: flattenLabels(task.labels), flow: flowTimes(task.statusChanges) });
   } catch (err) {
     console.error("get task error:", err);
     res.status(500).json({ error: "Failed to fetch task" });
