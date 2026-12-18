@@ -65,6 +65,7 @@ router.get("/", async (req, res) => {
           select: {
             evidence: { where: COUNTED_EVIDENCE },
             anomalies: { where: { resolved: false } },
+            comments: true,
           },
         },
       },
@@ -76,6 +77,7 @@ router.get("/", async (req, res) => {
       ...task,
       evidenceCount: _count.evidence,
       unresolvedAnomalyCount: _count.anomalies,
+      commentCount: _count.comments,
     }));
 
     res.json(shaped);
@@ -192,6 +194,10 @@ router.get("/:id", async (req, res) => {
         requiredSkills: { include: { skill: true } },
         project: { select: { teamId: true } },
         statusChanges: { orderBy: { changedAt: "asc" } },
+        comments: {
+          include: { user: { select: { id: true, name: true } } },
+          orderBy: { createdAt: "asc" },
+        },
       },
     });
 

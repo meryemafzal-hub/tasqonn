@@ -21,6 +21,8 @@ import {
   Eye,
   Plus,
   AlertCircle,
+  MessageSquare,
+  Trash2,
 } from "lucide-react";
 
 import api, { errorInfo } from "@/lib/api";
@@ -315,6 +317,14 @@ export default function TaskDetailDialog({
                 onChanged={refresh}
               />
 
+              <CommentsSection
+                taskId={detail.id}
+                comments={detail.comments || []}
+                currentUserId={currentUser?.id}
+                isTeamSupervisor={isTeamSupervisor}
+                onChanged={refresh}
+              />
+
               <StatusHistorySection changes={detail.statusChanges || []} flow={detail.flow} />
             </div>
 
@@ -338,7 +348,7 @@ export default function TaskDetailDialog({
                       onClick={async () => {
                         try {
                           const { data } = await api.post(`/skills/auto-assign/${detail.id}`);
-                          toast.success(`Auto-assigned to ${data.matchedUser.name}`);
+                          toast.success(`Auto-assigned to ${data.matchedUser.name}`, { description: data.reason });
                           refresh();
                         } catch (err) {
                           toast.error(err?.response?.data?.error || "Auto-assign failed");
@@ -393,6 +403,105 @@ export default function TaskDetailDialog({
         ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ---------- Comments ----------
+const MAX_COMMENT_LENGTH = 2000; // same limit as backend/services/comments.js
+
+function CommentsSection({ taskId, comments, currentUserId, isTeamSupervisor, onChanged }) {
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [deletingId, setDeletingId] = useState(null);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    if (!text.trim()) {
+      setFormError("Write something first.");
+      return;
+    }
+    setSaving(true);
+    setFormError("");
+    try {
+      await api.post("/comments", { taskId, text });
+      setText("");
+      onChanged();
+    } catch (err) {
+      setFormError(err?.response?.data?.error || "Couldn't add the comment. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(id) {
+    if (!window.confirm("Delete this comment?")) return;
+    setDeletingId(id);
+    try {
+      await api.delete(`/comments/${id}`);
+      toast.success("Comment deleted.");
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Couldn't delete the comment.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <section>
+      <SectionLabel>Comments · {comments.length}</SectionLabel>
+
+      {comments.length === 0 ? (
+        <p className="mb-3 text-sm text-muted-foreground">No comments yet.</p>
+      ) : (
+        <ul className="mb-3 flex flex-col gap-2">
+          {comments.map((c) => (
+            <li key={c.id} className="flex items-start gap-2.5 rounded-xl border border-border bg-foreground/[0.01] p-2.5">
+              <AvatarInitials name={c.user.name} className="mt-0.5 h-6 w-6" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{c.user.name}</span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <span className="font-mono text-xs text-muted-foreground">{fmtDate(c.createdAt)}</span>
+                    {(c.user.id === currentUserId || isTeamSupervisor) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(c.id)}
+                        disabled={deletingId === c.id}
+                        className="rounded p-0.5 text-muted-foreground hover:text-rose-300 disabled:opacity-50"
+                        aria-label="Delete comment"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </span>
+                </div>
+                <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-muted-foreground">{c.text}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form onSubmit={handleSubmit} className="grid gap-2 rounded-xl border border-border/60 bg-foreground/[0.02] p-3">
+        <FormError message={formError} />
+        <Textarea
+          placeholder="Write a comment…"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={MAX_COMMENT_LENGTH}
+          className="min-h-16 text-sm"
+          aria-label="New comment"
+        />
+        <div className="flex justify-end">
+          <Button type="submit" size="sm" disabled={saving}>
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MessageSquare className="h-3.5 w-3.5" />}
+            {saving ? "Posting…" : "Comment"}
+          </Button>
+        </div>
+      </form>
+    </section>
   );
 }
 

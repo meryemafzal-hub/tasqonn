@@ -2,6 +2,7 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { getTaskWithTeam, canSuperviseTeam } = require("../services/access");
+const { rankCandidates, explainChoice, MIN_LEVEL, MAX_LEVEL } = require("../services/autoAssign");
 const { appendAudit } = require("../services/audit");
 const { notify } = require("../services/notifications");
 
@@ -47,6 +48,10 @@ router.post("/user", async (req, res) => {
     const { skillName, level = 3, userId } = req.body;
     if (!skillName || !skillName.trim()) {
       return res.status(400).json({ error: "skillName is required" });
+    }
+    // Auto-assign scales levels to 0..1, so they must stay inside 1..5.
+    if (!Number.isInteger(Number(level)) || Number(level) < MIN_LEVEL || Number(level) > MAX_LEVEL) {
+      return res.status(400).json({ error: `level must be a whole number from ${MIN_LEVEL} to ${MAX_LEVEL}` });
     }
     let targetUserId = req.user.id;
     if (userId && Number(userId) !== req.user.id) {
@@ -184,28 +189,23 @@ router.post("/auto-assign/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (r
       return res.status(403).json({ error: "Forbidden: not your team" });
     }
 
-    const requiredSkillIds = new Set(task.requiredSkills.map((rs) => rs.skillId));
-    const candidates = task.project.team.members.map((m) => m.user);
-
-    if (candidates.length === 0) {
+    const members = task.project.team.members.map((m) => m.user);
+    if (members.length === 0) {
       return res.status(400).json({ error: "No team members available to assign" });
     }
 
-    let bestUser = candidates[0];
-    let bestScore = -Infinity;
-
-    for (const user of candidates) {
-      const skillScore = user.skills
-        .filter((us) => requiredSkillIds.has(us.skillId))
-        .reduce((sum, us) => sum + us.level * 10, 0);
-      const workloadPenalty = user.assignedTasks.length * 3;
-      const score = skillScore - workloadPenalty;
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestUser = user;
-      }
-    }
+    // Normalised weighted sum of skill match and workload; see services/autoAssign.js.
+    const ranking = rankCandidates({
+      requiredSkillIds: task.requiredSkills.map((rs) => rs.skillId),
+      candidates: members.map((u) => ({
+        id: u.id,
+        name: u.name,
+        skills: u.skills.map((us) => ({ skillId: us.skillId, level: us.level })),
+        openTasks: u.assignedTasks.length,
+      })),
+    });
+    const best = ranking[0];
+    const bestUser = members.find((u) => u.id === best.id);
 
     const updated = await prisma.task.update({
       where: { id: taskId },
@@ -220,7 +220,7 @@ router.post("/auto-assign/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (r
         action: "task.reassigned",
         entity: "Task",
         entityId: taskId,
-        payload: { from: task.assignedToId, to: bestUser.id, auto: true },
+        payload: { from: task.assignedToId, to: bestUser.id, auto: true, skillMatch: best.skillMatch, load: best.load, score: best.score },
       });
       await notify({
         userIds: [bestUser.id],
@@ -232,7 +232,13 @@ router.post("/auto-assign/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (r
       });
     }
 
-    res.json({ task: updated, matchedUser: { id: bestUser.id, name: bestUser.name }, score: bestScore });
+    res.json({
+      task: updated,
+      matchedUser: { id: bestUser.id, name: bestUser.name },
+      score: best.score,
+      reason: explainChoice(best),
+      ranking, // every member's skill match, load and score, best first
+    });
   } catch (err) {
     console.error("auto-assign error:", err);
     res.status(500).json({ error: "Failed to auto-assign task" });
