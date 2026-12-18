@@ -10,7 +10,6 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
   ResponsiveContainer,
 } from "recharts";
 
@@ -144,30 +143,40 @@ export default function FlowPanel({ projectId, onTaskClick }) {
             </table>
           </div>
         ) : (
-          <div className="mt-4 h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data.cfd}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" vertical={false} />
-                <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} tickFormatter={(d) => d.slice(5)} />
-                <YAxis stroke="#94a3b8" fontSize={11} allowDecimals={false} />
-                <Tooltip contentStyle={TOOLTIP_STYLE} itemStyle={{ color: "#e2e8f0" }} />
-                <Legend wrapperStyle={{ fontSize: 12, color: "#cbd5e1" }} />
-                {CFD_BANDS.map((b) => (
-                  <Area
-                    key={b.key}
-                    type="monotone"
-                    dataKey={b.key}
-                    name={b.label}
-                    stackId="flow"
-                    fill={b.color}
-                    fillOpacity={0.85}
-                    stroke={SURFACE}
-                    strokeWidth={2}
-                  />
-                ))}
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <>
+            {/* Legend in the same top-to-bottom order as the bands. */}
+            <ul className="mt-3 flex flex-wrap gap-4 text-xs text-slate-300">
+              {[...CFD_BANDS].reverse().map((b) => (
+                <li key={b.key} className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: b.color }} />
+                  {b.label}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={data.cfd}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" vertical={false} />
+                  <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} tickFormatter={(d) => d.slice(5)} />
+                  <YAxis stroke="#94a3b8" fontSize={11} allowDecimals={false} />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} itemStyle={{ color: "#e2e8f0" }} />
+                  {CFD_BANDS.map((b) => (
+                    <Area
+                      key={b.key}
+                      type="monotone"
+                      dataKey={b.key}
+                      name={b.label}
+                      stackId="flow"
+                      fill={b.color}
+                      fillOpacity={0.85}
+                      stroke={SURFACE}
+                      strokeWidth={2}
+                    />
+                  ))}
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </>
         )}
       </div>
 
