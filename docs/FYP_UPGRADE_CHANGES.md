@@ -113,3 +113,18 @@ UPDATE "AnomalyLog" SET score = 85 WHERE type = 'DUPLICATE_UPLOAD' AND score IS 
 - Pushed live through Socket.io to a private room per user. Clicking one opens the task.
 
 **After pulling:** run `npx prisma db push` (adds the `Notification` table).
+
+## 12. Anomaly rule fixes (branch `fix-anomaly-rules`)
+
+The rule functions in `services/rules.js` were right, but the code that gathers their inputs from the database had four faults. The evaluation harness calls the rule functions directly, so it could not see them; its results are unchanged.
+
+| Rule | Fault | Fix |
+|---|---|---|
+| `BULK_CLOSURE` | Counted "moved to DONE" entries, so moving one task to DONE three times counted as three closed tasks | Counts **distinct tasks** (`countDistinctTasks`), from the status history |
+| `BULK_CLOSURE`, `IDLE_MEMBER` | Matched people by **name** in the activity feed; names are not unique | Match by **user id**: status changes (`changedById`), time logs, timers, evidence uploads. Only a person's own moves count for bulk closure, not GitHub or automation moves |
+| `IDLE_MEMBER` | Flagged a member for a task assigned to them that same day | Only tasks **held for 7+ days** count. New column `Task.assignedAt`, set on create and on every reassignment (manual or auto-assign); older tasks fall back to `createdAt`. The flag goes on the task held longest and says for how long |
+| `DUPLICATE_UPLOAD` (exact) | Compared files across **all teams**, and the message showed another team's task number | Limited to the same team, like the near-duplicate check |
+
+- `ruleIdleMember` is a new pure function; tests in `tests/anomalyRules.test.js`.
+- **After pulling:** run `npx prisma db push` (adds `Task.assignedAt`). Open `IDLE_MEMBER` flags raised under the old rule stay open until a supervisor closes them.
+
