@@ -11,10 +11,25 @@ const {
 } = require("../services/access");
 const { checkDailyHours, checkUnsupportedHours } = require("../services/anomalyService");
 const { cleanWorkDate, toDateText } = require("../services/workDate");
+const { timerToLog } = require("../services/timer");
 
 const router = express.Router();
 
 router.use(requireAuth);
+
+// May this user log time on the task? The assignee, or a supervisor of the task's team.
+async function canLogTime(user, task) {
+  if (!task) return false;
+  if (task.assignedToId === user.id) return true;
+  if (!["SUPERVISOR", "ADMIN"].includes(user.role)) return false;
+  return await isTeamSupervisor(user.id, task.project.teamId);
+}
+
+// After any new time log: re-check the day's total and the task's support for its hours.
+async function checkHoursAfterLog(log) {
+  await checkDailyHours({ taskId: log.taskId, userId: log.userId, memberName: log.user.name, workDate: log.workDate });
+  await checkUnsupportedHours(log.taskId); // the task may already be DONE
+}
 
 // POST /api/timelogs → log hours against a task.
 // MEMBER: only tasks assigned to them.
@@ -44,13 +59,7 @@ router.post("/", async (req, res) => {
       return res.status(404).json({ error: "Task not found" });
     }
 
-    // Authorization: assignee, or a supervisor of the task's team.
-    const isAssignee = task.assignedToId === req.user.id;
-    const isSupervisor =
-      ["SUPERVISOR", "ADMIN"].includes(req.user.role) &&
-      (await isTeamSupervisor(req.user.id, task.project.teamId));
-
-    if (!isAssignee && !isSupervisor) {
+    if (!(await canLogTime(req.user, task))) {
       return res
         .status(403)
         .json({ error: "You cannot log time on this task" });
@@ -67,18 +76,118 @@ router.post("/", async (req, res) => {
       include: { user: { select: { id: true, name: true } } },
     });
 
-    await checkDailyHours({
-      taskId: log.taskId,
-      userId: req.user.id,
-      memberName: log.user.name,
-      workDate: day,
-    });
-    await checkUnsupportedHours(log.taskId); // the task may already be DONE
+    await checkHoursAfterLog(log);
 
     res.status(201).json(log);
   } catch (err) {
     console.error("create timelog error:", err);
     res.status(500).json({ error: "Failed to log time" });
+  }
+});
+
+// ---------- Start/stop timer ----------
+// One running timer per person. Stopping it creates a time log with source "TIMER".
+
+const TIMER_INCLUDE = {
+  task: { select: { id: true, title: true, projectId: true, project: { select: { teamId: true } } } },
+};
+
+// GET /api/timelogs/timer -> my running timer, or null.
+router.get("/timer", async (req, res) => {
+  try {
+    const timer = await prisma.runningTimer.findUnique({ where: { userId: req.user.id }, include: TIMER_INCLUDE });
+    res.json(timer);
+  } catch (err) {
+    console.error("get timer error:", err);
+    res.status(500).json({ error: "Failed to load the timer" });
+  }
+});
+
+// POST /api/timelogs/timer/start { taskId } -> start a timer on a task I may log time on.
+router.post("/timer/start", async (req, res) => {
+  try {
+    const task = await getTaskWithTeam(Number(req.body.taskId));
+    if (!task) return res.status(404).json({ error: "Task not found" });
+    if (!(await canLogTime(req.user, task))) {
+      return res.status(403).json({ error: "You cannot log time on this task" });
+    }
+    if (task.status === "DONE") {
+      return res.status(400).json({ error: "This task is already DONE" });
+    }
+    const running = await prisma.runningTimer.findUnique({ where: { userId: req.user.id }, include: TIMER_INCLUDE });
+    if (running) {
+      return res.status(409).json({ error: `A timer is already running on "${running.task.title}". Stop it first.`, timer: running });
+    }
+
+    const timer = await prisma.runningTimer.create({
+      data: { userId: req.user.id, taskId: task.id },
+      include: TIMER_INCLUDE,
+    });
+    res.status(201).json(timer);
+  } catch (err) {
+    // Two quick clicks: the second insert hits the one-timer-per-person rule.
+    if (err.code === "P2002") return res.status(409).json({ error: "A timer is already running" });
+    console.error("start timer error:", err);
+    res.status(500).json({ error: "Failed to start the timer" });
+  }
+});
+
+// POST /api/timelogs/timer/stop { note? } -> stop my timer and log the measured time.
+router.post("/timer/stop", async (req, res) => {
+  try {
+    const timer = await prisma.runningTimer.findUnique({ where: { userId: req.user.id }, include: TIMER_INCLUDE });
+    if (!timer) return res.status(404).json({ error: "No timer is running" });
+
+    // The person may have left the team or been unassigned while the timer ran.
+    const task = await getTaskWithTeam(timer.taskId);
+    if (!(await canLogTime(req.user, task))) {
+      await prisma.runningTimer.delete({ where: { id: timer.id } });
+      return res.status(403).json({ error: "You can no longer log time on this task, so the timer was discarded" });
+    }
+
+    const endedAt = new Date();
+    const result = timerToLog(timer.startedAt, endedAt);
+    if (result.error === "TOO_SHORT") {
+      await prisma.runningTimer.delete({ where: { id: timer.id } });
+      return res.json({ logged: false, message: result.message });
+    }
+    if (result.error) return res.status(400).json({ error: result.message, code: result.error });
+
+    // Create the log and remove the timer together, so a timer is never logged twice.
+    const [log] = await prisma.$transaction([
+      prisma.timeLog.create({
+        data: {
+          taskId: timer.taskId,
+          userId: req.user.id,
+          hours: result.hours,
+          note: req.body?.note || null,
+          workDate: result.workDate,
+          source: "TIMER",
+          startedAt: timer.startedAt,
+          endedAt,
+        },
+        include: { user: { select: { id: true, name: true } } },
+      }),
+      prisma.runningTimer.delete({ where: { id: timer.id } }),
+    ]);
+
+    await checkHoursAfterLog(log);
+    res.status(201).json({ logged: true, log });
+  } catch (err) {
+    console.error("stop timer error:", err);
+    res.status(500).json({ error: "Failed to stop the timer" });
+  }
+});
+
+// DELETE /api/timelogs/timer -> throw my running timer away without logging anything.
+router.delete("/timer", async (req, res) => {
+  try {
+    const { count } = await prisma.runningTimer.deleteMany({ where: { userId: req.user.id } });
+    if (count === 0) return res.status(404).json({ error: "No timer is running" });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("discard timer error:", err);
+    res.status(500).json({ error: "Failed to discard the timer" });
   }
 });
 

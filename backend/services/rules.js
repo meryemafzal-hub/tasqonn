@@ -57,30 +57,43 @@ function ruleSpeed({ status, ageMinutes, hoursLogged, inProgressMinutes = null }
 }
 
 // One person claims too many hours for a single day, added up over all their tasks.
-function ruleDailyHours({ memberName, workDate, hoursThatDay }) {
+// timerHours (optional) is the part measured by the start/stop timer; the message says how much
+// was timed and how much typed in, so the supervisor can see which hours are only a claim.
+function ruleDailyHours({ memberName, workDate, hoursThatDay, timerHours = 0 }) {
   if (hoursThatDay <= DAILY_LONG_HOURS) return null;
   const extreme = hoursThatDay > DAILY_EXTREME_HOURS;
+  const manualHours = Math.round((hoursThatDay - timerHours) * 100) / 100;
   return {
     type: "DAILY_HOURS_LIMIT",
     severity: extreme ? "HIGH" : "MEDIUM",
     score: extreme ? 80 : 55,
-    message: `${memberName} logged ${hoursThatDay}h for ${workDate}, more than ${extreme ? DAILY_EXTREME_HOURS : DAILY_LONG_HOURS}h in one day`,
-    details: { workDate, hoursThatDay, limit: extreme ? DAILY_EXTREME_HOURS : DAILY_LONG_HOURS },
+    message:
+      `${memberName} logged ${hoursThatDay}h for ${workDate}, more than ${extreme ? DAILY_EXTREME_HOURS : DAILY_LONG_HOURS}h in one day` +
+      timedNote(timerHours, manualHours),
+    details: { workDate, hoursThatDay, timerHours, manualHours, limit: extreme ? DAILY_EXTREME_HOURS : DAILY_LONG_HOURS },
   };
+}
+
+// " (2h timed, 4h typed in)" when some hours came from the timer, otherwise nothing.
+function timedNote(timerHours, manualHours) {
+  return timerHours > 0 ? ` (${timerHours}h timed, ${manualHours}h typed in)` : "";
 }
 
 // Many hours were claimed on a finished task, but nothing shows the work: no evidence that
 // counts and no GitHub pull request. Having either one is enough, so non-code work is not
 // punished for having no pull request.
-function ruleUnsupportedHours({ status, hoursLogged, evidenceCount, pullRequestCount }) {
+// timerHours (optional): the part measured by the timer, shown in the message as above.
+function ruleUnsupportedHours({ status, hoursLogged, evidenceCount, pullRequestCount, timerHours = 0 }) {
   if (status !== "DONE" || hoursLogged < UNSUPPORTED_MIN_HOURS) return null;
   if (evidenceCount > 0 || pullRequestCount > 0) return null;
+  const manualHours = Math.round((hoursLogged - timerHours) * 100) / 100;
   return {
     type: "UNSUPPORTED_HOURS",
     severity: "MEDIUM",
     score: 45,
-    message: `${hoursLogged}h logged, but there is no evidence and no linked pull request`,
-    details: { hoursLogged, evidenceCount, pullRequestCount, minHours: UNSUPPORTED_MIN_HOURS },
+    message:
+      `${hoursLogged}h logged${timedNote(timerHours, manualHours)}, but there is no evidence and no linked pull request`,
+    details: { hoursLogged, timerHours, manualHours, evidenceCount, pullRequestCount, minHours: UNSUPPORTED_MIN_HOURS },
   };
 }
 

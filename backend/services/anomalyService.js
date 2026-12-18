@@ -22,6 +22,7 @@ const {
 } = require("./rules");
 const { COUNTED_EVIDENCE } = require("./evidenceRules");
 const { minutesInProgress } = require("./flow");
+const { splitHours } = require("./timer");
 
 // `score` (0-100) and `details` (the numbers behind the message) are optional;
 // they feed the risk model and make every flag explainable.
@@ -126,9 +127,10 @@ async function checkBulkClosure(taskId, actorName) {
 
 // 6. DAILY_HOURS_LIMIT: checked after every time log, over all tasks of that person.
 async function checkDailyHours({ taskId, userId, memberName, workDate }) {
-  const logs = await prisma.timeLog.aggregate({ where: { userId, workDate }, _sum: { hours: true } });
-  const hoursThatDay = Math.round((logs._sum.hours || 0) * 100) / 100;
-  const finding = ruleDailyHours({ memberName, workDate, hoursThatDay });
+  const logs = await prisma.timeLog.findMany({ where: { userId, workDate }, select: { hours: true, source: true } });
+  const { timerHours, manualHours } = splitHours(logs);
+  const hoursThatDay = Math.round((timerHours + manualHours) * 100) / 100;
+  const finding = ruleDailyHours({ memberName, workDate, hoursThatDay, timerHours });
   return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
@@ -139,16 +141,17 @@ async function checkUnsupportedHours(taskId) {
     where: { id: taskId },
     select: {
       status: true,
-      timeLogs: { select: { hours: true } },
+      timeLogs: { select: { hours: true, source: true } },
       _count: { select: { evidence: { where: COUNTED_EVIDENCE }, githubPullRequests: true } },
     },
   });
   if (!task) return null;
 
-  const total = task.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+  const { timerHours, manualHours } = splitHours(task.timeLogs);
   const finding = ruleUnsupportedHours({
     status: task.status,
-    hoursLogged: Math.round(total * 100) / 100,
+    hoursLogged: Math.round((timerHours + manualHours) * 100) / 100,
+    timerHours,
     evidenceCount: task._count.evidence,
     pullRequestCount: task._count.githubPullRequests,
   });

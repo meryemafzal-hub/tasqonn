@@ -32,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import ErrorState from "@/components/ErrorState";
 import TaskDetailSkeleton from "@/components/skeletons/TaskDetailSkeleton";
+import TimerControl from "@/components/kanban/TimerControl";
 import {
   Select,
   SelectContent,
@@ -305,7 +306,14 @@ export default function TaskDetailDialog({
                 onChanged={refresh}
               />
 
-              <TimeLogsSection taskId={detail.id} logs={detail.timeLogs} totalHours={totalHours} canLog={canLog} onChanged={refresh} />
+              <TimeLogsSection
+                taskId={detail.id}
+                taskStatus={detail.status}
+                logs={detail.timeLogs}
+                totalHours={totalHours}
+                canLog={canLog}
+                onChanged={refresh}
+              />
 
               <StatusHistorySection changes={detail.statusChanges || []} flow={detail.flow} />
             </div>
@@ -715,7 +723,7 @@ function todayText() {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-function TimeLogsSection({ taskId, logs, totalHours, canLog, onChanged }) {
+function TimeLogsSection({ taskId, taskStatus, logs, totalHours, canLog, onChanged }) {
   const [hours, setHours] = useState("");
   const [workDate, setWorkDate] = useState(todayText);
   const [note, setNote] = useState("");
@@ -757,7 +765,14 @@ function TimeLogsSection({ taskId, logs, totalHours, canLog, onChanged }) {
               <AvatarInitials name={l.user.name} className="mt-0.5 h-6 w-6" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium">{l.user.name}</span>
+                  <span className="flex items-center gap-1.5 text-sm font-medium">
+                    {l.user.name}
+                    {l.source === "TIMER" && (
+                      <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-px text-[10px] font-normal text-emerald-300">
+                        timed
+                      </span>
+                    )}
+                  </span>
                   <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{l.hours}h · {l.workDate ? `worked ${l.workDate}` : fmtDate(l.loggedAt)}</span>
                 </div>
                 {l.note && <p className="mt-0.5 text-xs text-muted-foreground">{l.note}</p>}
@@ -765,6 +780,12 @@ function TimeLogsSection({ taskId, logs, totalHours, canLog, onChanged }) {
             </li>
           ))}
         </ul>
+      )}
+
+      {canLog && (
+        <div className="mb-2">
+          <TimerControl taskId={taskId} taskStatus={taskStatus} onLogged={onChanged} />
+        </div>
       )}
 
       {canLog ? (

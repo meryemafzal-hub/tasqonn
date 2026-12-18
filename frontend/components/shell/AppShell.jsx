@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import AvatarInitials from "@/components/ui/avatar-initials";
 import { Logo } from "@/components/brand/logo";
 import NotificationBell from "@/components/shell/NotificationBell";
+import RunningTimerChip from "@/components/shell/RunningTimerChip";
 
 export default function AppShell({ children, breadcrumb = [] }) {
   const router = useRouter();
@@ -189,6 +190,7 @@ function TopBar({ breadcrumb, user, onLogout }) {
 
       {/* Right controls — all visible, no hidden menus */}
       <div className="ml-auto flex items-center gap-2.5">
+        {user && <RunningTimerChip />}
         {user && <NotificationBell />}
         <ThemeToggle />
 
