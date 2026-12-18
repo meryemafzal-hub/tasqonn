@@ -97,8 +97,13 @@ io.on("connection", async (socket) => {
   socket.join(`user:${socket.user.id}`);
   // Each socket only joins the rooms of teams the user belongs to, so live
   // activity from other teams is never delivered to them.
-  const teamIds = await memberTeamIds(socket.user.id);
-  teamIds.forEach((id) => socket.join(`team:${id}`));
+  // A database error here must not crash the whole server, so it is caught and logged.
+  try {
+    const teamIds = await memberTeamIds(socket.user.id);
+    teamIds.forEach((id) => socket.join(`team:${id}`));
+  } catch (err) {
+    console.error("Could not load the teams of a connecting socket:", err.message);
+  }
   console.log("Socket connected:", socket.id);
   socket.on("disconnect", () => {
     console.log("Socket disconnected:", socket.id);
