@@ -93,6 +93,7 @@ model User {
   skills          UserSkill[]
   notifications   Notification[]
   runningTimer    RunningTimer?
+  comments        Comment[]
 }
 
 model OtpCode {
@@ -188,6 +189,22 @@ model Task {
   githubPullRequests GithubPullRequest[]
   statusChanges  TaskStatusChange[]
   runningTimers  RunningTimer[]
+  comments       Comment[]
+}
+
+// A comment on a task, shown oldest first in the task dialog.
+// Comments can be deleted (by their author or a team supervisor) but not edited.
+model Comment {
+  id        Int      @id @default(autoincrement())
+  taskId    Int
+  userId    Int
+  text      String
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
 }
 
 // One row every time a task changes column (and one when it is created, with fromStatus null).

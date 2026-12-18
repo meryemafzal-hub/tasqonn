@@ -113,3 +113,15 @@ UPDATE "AnomalyLog" SET score = 85 WHERE type = 'DUPLICATE_UPLOAD' AND score IS 
 - Pushed live through Socket.io to a private room per user. Clicking one opens the task.
 
 **After pulling:** run `npx prisma db push` (adds the `Notification` table).
+
+## 8. Comments on tasks (branch `task-comments`)
+
+First item from the Trello gap analysis.
+
+- **Schema:** new `Comment` table (taskId, userId, text, createdAt). Apply with `npx prisma db push`.
+- **API:** `POST /api/comments` with `{ taskId, text }` (1-2000 characters, anyone in the task's team); `DELETE /api/comments/:id` (the author, or a supervisor of the team). Comments come back with `GET /api/tasks/:id`, and `GET /api/tasks` adds `commentCount`.
+- **Notifications:** `TASK_COMMENT` goes to the assignee and everyone who commented before, never to the writer.
+- **Audit:** `comment.created` and `comment.deleted`; the deleted text is kept in the audit payload.
+- **Pure helpers** in `services/comments.js`, tested in `tests/comments.test.js`.
+- Comments cannot be edited, on purpose: a comment can be part of the record around a flag or an appeal.
+
