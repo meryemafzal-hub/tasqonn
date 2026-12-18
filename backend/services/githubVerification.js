@@ -43,6 +43,21 @@ function parsePullRequest(payload) {
   };
 }
 
+// Should this pull_request event move its task to In Review? Returns "IN_REVIEW" or null.
+// - only an open, non-draft, unmerged PR moves a task, and only out of To Do / In Progress;
+// - only when the PR is opened, reopened, marked ready, or newly linked to the task, so a
+//   supervisor who moves the card back is not overruled by the next push;
+// - a merge NEVER moves a task to DONE: that still needs evidence and a person's decision.
+const REVIEW_ACTIONS = ["opened", "reopened", "ready_for_review"];
+
+function reviewMoveFor(payload, taskStatus, newlyLinked = false) {
+  const pr = payload.pull_request;
+  if (!pr || !["TODO", "IN_PROGRESS"].includes(taskStatus)) return null;
+  if (pr.state !== "open" || pr.draft || pr.merged) return null;
+  if (!REVIEW_ACTIONS.includes(payload.action) && !newlyLinked) return null;
+  return "IN_REVIEW";
+}
+
 // Pick out the CI result from a "check_suite" webhook payload.
 function parseCheckSuite(payload) {
   const suite = payload.check_suite;
@@ -180,6 +195,7 @@ module.exports = {
   extractTaskId,
   parsePullRequest,
   parseCheckSuite,
+  reviewMoveFor,
   evaluateGithub,
   verifyTaskGithub,
   DEFAULTS,

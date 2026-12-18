@@ -8,12 +8,40 @@ const {
   parsePullRequest,
   parseCheckSuite,
   verifyTaskGithub,
+  reviewMoveFor,
 } = require("../services/githubVerification");
+const { moveTaskBySystem } = require("../services/taskStatus");
+const { notify } = require("../services/notifications");
 const { checkUnsupportedHours } = require("../services/anomalyService");
 const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
 
 const router = express.Router();
+
+// An open pull request for a task means the work is ready to be looked at: move the card to
+// In Review (never to DONE, see reviewMoveFor) and tell the assignee.
+async function moveToReviewIfReady({ payload, taskId, newlyLinked, prNumber, io }) {
+  const task = await prisma.task.findUnique({ where: { id: taskId } });
+  if (!task || !reviewMoveFor(payload, task.status, newlyLinked)) return;
+
+  const moved = await moveTaskBySystem({
+    taskId,
+    toStatus: "IN_REVIEW",
+    source: "GITHUB",
+    actorName: "GitHub",
+    reason: `pull request #${prNumber} opened`,
+    io,
+  });
+  if (moved) {
+    await notify({
+      userIds: [task.assignedToId],
+      type: "TASK_MOVED",
+      message: `"${task.title}" moved to In Review because pull request #${prNumber} is open`,
+      taskId,
+      projectId: task.projectId,
+    });
+  }
+}
 
 router.post("/webhook/:projectId", async (req, res) => {
   try {
@@ -78,7 +106,16 @@ router.post("/webhook/:projectId", async (req, res) => {
         update: data,
         create: { projectId, prNumber: pr.prNumber, ...data },
       });
-      if (taskId) touchedTaskIds.add(taskId);
+      if (taskId) {
+        touchedTaskIds.add(taskId);
+        await moveToReviewIfReady({
+          payload,
+          taskId,
+          newlyLinked: !existing || existing.taskId !== taskId,
+          prNumber: pr.prNumber,
+          io: req.app.get("io"),
+        });
+      }
     } else if (event === "check_suite") {
       const suite = parseCheckSuite(payload);
       if (!suite) return res.status(400).json({ error: "Malformed check_suite payload" });
