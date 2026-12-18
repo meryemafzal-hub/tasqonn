@@ -4,6 +4,7 @@ const prisma = require("../prisma/client");
 const crypto = require("crypto");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { canAccessTeam, canSuperviseTeam, accessibleTeamIds } = require("../services/access");
+const { AUTOMATION_RULES } = require("../services/automation");
 
 const router = express.Router();
 
@@ -77,6 +78,11 @@ router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
 });
 
 // GET /api/projects/:id → project + team + team members.
+// GET /api/projects/automation-rules → the fixed automation rules, as shown in the settings tab.
+router.get("/automation-rules", (req, res) => {
+  res.json(AUTOMATION_RULES);
+});
+
 router.get("/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
@@ -110,7 +116,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // PATCH /api/projects/:id/settings → GitHub repo + "evidence required" switch (team supervisor only).
-// Body: { githubRepo?: "owner/name", enforceEvidence?: boolean, regenerateSecret?: boolean }
+// Body: { githubRepo?: "owner/name", enforceEvidence?: boolean, automationEnabled?: boolean, regenerateSecret?: boolean }
 // A newly generated webhook secret is returned ONCE; paste it into the GitHub webhook settings.
 router.patch("/:id/settings", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {
@@ -131,6 +137,9 @@ router.patch("/:id/settings", requireRole("SUPERVISOR", "ADMIN"), async (req, re
     }
     if (req.body.enforceEvidence !== undefined) {
       data.enforceEvidence = Boolean(req.body.enforceEvidence);
+    }
+    if (req.body.automationEnabled !== undefined) {
+      data.automationEnabled = Boolean(req.body.automationEnabled);
     }
     let newSecret = null;
     if (req.body.regenerateSecret || (data.githubRepo && !project.githubWebhookSecret)) {

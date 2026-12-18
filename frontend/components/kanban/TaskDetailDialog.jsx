@@ -784,7 +784,7 @@ function TimeLogsSection({ taskId, taskStatus, logs, totalHours, canLog, onChang
 
       {canLog && (
         <div className="mb-2">
-          <TimerControl taskId={taskId} taskStatus={taskStatus} onLogged={onChanged} />
+          <TimerControl taskId={taskId} taskStatus={taskStatus} onChanged={onChanged} />
         </div>
       )}
 

@@ -11,6 +11,7 @@ const { emitActivity } = require("../services/activityFeed");
 const { notify } = require("../services/notifications");
 const { recordStatusChange } = require("../services/taskStatus");
 const { flowTimes } = require("../services/flow");
+const { notifyReviewersOnReview } = require("../services/automation");
 const {
   getTaskWithTeam,
   canAccessTeam,
@@ -312,6 +313,7 @@ router.patch("/:id", async (req, res) => {
         entityId: id,
         payload: { from: task.status, to: data.status },
       });
+      if (data.status === "IN_REVIEW") await notifyReviewersOnReview({ task: updated, actorId: req.user.id });
     }
 
     // Reassigning a task changes who may close its flags, so keep a record of it.

@@ -26,6 +26,7 @@ const { cleanCommitLink } = require("../services/evidenceRules");
 const { cleanExplanation, LENGTH_RULE } = require("../services/reviewText");
 const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
+const { runAutomation } = require("../services/automation");
 
 const router = express.Router();
 
@@ -248,6 +249,15 @@ async function reviewEvidence(req, res, newStatus) {
     if (newStatus === "REJECTED") await checkNoEvidence(evidence.taskId);
     else await autoResolveOnUpload(evidence.taskId);
     await checkUnsupportedHours(evidence.taskId);
+
+    // Automation: approved evidence on a task In Review closes it; rejected sends it back.
+    const reviewer = await prisma.user.findUnique({ where: { id: req.user.id }, select: { name: true } });
+    await runAutomation({
+      event: newStatus === "APPROVED" ? "EVIDENCE_APPROVED" : "EVIDENCE_REJECTED",
+      taskId: evidence.taskId,
+      actorName: reviewer?.name || "a supervisor",
+      io: req.app.get("io"),
+    });
     res.json(updated);
   } catch (err) {
     console.error("review evidence error:", err);

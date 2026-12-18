@@ -12,6 +12,7 @@ const {
 } = require("../services/githubVerification");
 const { moveTaskBySystem } = require("../services/taskStatus");
 const { notify } = require("../services/notifications");
+const { notifyReviewersOnReview } = require("../services/automation");
 const { checkUnsupportedHours } = require("../services/anomalyService");
 const { enqueue } = require("../services/jobQueue");
 const { appendAudit } = require("../services/audit");
@@ -40,6 +41,7 @@ async function moveToReviewIfReady({ payload, taskId, newlyLinked, prNumber, io 
       taskId,
       projectId: task.projectId,
     });
+    await notifyReviewersOnReview({ task: moved });
   }
 }
 

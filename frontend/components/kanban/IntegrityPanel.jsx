@@ -13,6 +13,8 @@ export default function IntegrityPanel({ project, onProjectChanged }) {
   const [error, setError] = useState(null);
   const [repo, setRepo] = useState(project.githubRepo || "");
   const [enforce, setEnforce] = useState(Boolean(project.enforceEvidence));
+  const [automation, setAutomation] = useState(project.automationEnabled !== false);
+  const [rules, setRules] = useState([]);
   const [secret, setSecret] = useState(null); // shown once, right after it is generated
   const [saving, setSaving] = useState(false);
 
@@ -21,6 +23,10 @@ export default function IntegrityPanel({ project, onProjectChanged }) {
       .get(`/risk/project/${project.id}`)
       .then(({ data }) => setRisk(data))
       .catch(() => setError("Couldn't load risk scores."));
+    api
+      .get("/projects/automation-rules")
+      .then(({ data }) => setRules(data))
+      .catch(() => {});
   }, [project.id]);
 
   async function saveSettings(extra = {}) {
@@ -29,6 +35,7 @@ export default function IntegrityPanel({ project, onProjectChanged }) {
       const { data } = await api.patch(`/projects/${project.id}/settings`, {
         githubRepo: repo,
         enforceEvidence: enforce,
+        automationEnabled: automation,
         ...extra,
       });
       if (data.webhookSecret) setSecret(data.webhookSecret);
@@ -77,6 +84,25 @@ export default function IntegrityPanel({ project, onProjectChanged }) {
             Webhook secret (shown once, copy it now): {secret}
           </p>
         )}
+      </div>
+
+      <div className="glass rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-semibold text-white">Automation rules</h2>
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={automation} onChange={(e) => setAutomation(e.target.checked)} />
+            On for this project (press Save above)
+          </label>
+        </div>
+        <ul className="mt-2 list-disc pl-5 text-xs text-slate-300">
+          {rules.map((rule) => (
+            <li key={rule.id}>{rule.text}</li>
+          ))}
+        </ul>
+        <p className="mt-2 text-xs text-slate-500">
+          Moves made by a rule or by GitHub show up in each task&apos;s status history. A merged pull request never
+          moves a task to Done.
+        </p>
       </div>
 
       {error && <p className="text-sm text-rose-300">{error}</p>}

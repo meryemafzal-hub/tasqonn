@@ -12,6 +12,7 @@ const {
 const { checkDailyHours, checkUnsupportedHours } = require("../services/anomalyService");
 const { cleanWorkDate, toDateText } = require("../services/workDate");
 const { timerToLog } = require("../services/timer");
+const { runAutomation } = require("../services/automation");
 
 const router = express.Router();
 
@@ -123,6 +124,9 @@ router.post("/timer/start", async (req, res) => {
       data: { userId: req.user.id, taskId: task.id },
       include: TIMER_INCLUDE,
     });
+    // Automation: starting a timer on a To Do task means work has started.
+    const me = await prisma.user.findUnique({ where: { id: req.user.id }, select: { name: true } });
+    await runAutomation({ event: "TIMER_STARTED", taskId: task.id, actorName: me?.name || "someone", io: req.app.get("io") });
     res.status(201).json(timer);
   } catch (err) {
     // Two quick clicks: the second insert hits the one-timer-per-person rule.

@@ -24,22 +24,18 @@ export function elapsedText(startedAt, now) {
 
 // Start/stop timer for one task. Timed hours are measured, so they count as stronger
 // evidence of time spent than hours typed in by hand.
-export default function TimerControl({ taskId, taskStatus, onLogged }) {
+export default function TimerControl({ taskId, taskStatus, onChanged }) {
   const [timer, setTimer] = useState(undefined); // undefined = loading, null = none running
   const [now, setNow] = useState(() => Date.now());
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function load() {
-    try {
-      const { data } = await api.get("/timelogs/timer");
-      setTimer(data);
-    } catch {
-      setTimer(null);
-    }
-  }
-
   useEffect(() => {
+    const load = () =>
+      api
+        .get("/timelogs/timer")
+        .then(({ data }) => setTimer(data))
+        .catch(() => setTimer(null));
     load();
     window.addEventListener(TIMER_EVENT, load);
     return () => window.removeEventListener(TIMER_EVENT, load);
@@ -68,6 +64,7 @@ export default function TimerControl({ taskId, taskStatus, onLogged }) {
     run(async () => {
       await api.post("/timelogs/timer/start", { taskId });
       toast.success("Timer started.");
+      onChanged?.(); // an automation rule may have moved the card to In Progress
     });
 
   const stop = () =>
@@ -76,7 +73,7 @@ export default function TimerControl({ taskId, taskStatus, onLogged }) {
       if (data.logged) {
         toast.success(`Logged ${data.log.hours}h from the timer.`);
         setNote("");
-        onLogged?.();
+        onChanged?.();
       } else {
         toast.message(data.message);
       }
