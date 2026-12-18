@@ -191,6 +191,22 @@ model Task {
   statusChanges  TaskStatusChange[]
   runningTimers  RunningTimer[]
   comments       Comment[]
+  checklistItems ChecklistItem[]
+}
+
+// One line of a task's checklist (subtasks). Kept in `position` order; ticking it sets doneAt.
+model ChecklistItem {
+  id        Int       @id @default(autoincrement())
+  taskId    Int
+  text      String
+  done      Boolean   @default(false)
+  position  Int
+  doneAt    DateTime? // when it was ticked; cleared if it is unticked
+  createdAt DateTime  @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, position])
 }
 
 // A comment on a task, shown oldest first in the task dialog.

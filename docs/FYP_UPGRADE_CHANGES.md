@@ -156,3 +156,14 @@ The rule functions in `services/rules.js` were right, but the code that gathers 
 
 - `ruleIdleMember` is a new pure function; tests in `tests/anomalyRules.test.js`.
 - **After pulling:** run `npx prisma db push` (adds `Task.assignedAt`). Open `IDLE_MEMBER` flags raised under the old rule stay open until a supervisor closes them.
+
+## 13. Checklists on tasks (branch `task-checklists`)
+
+Second item from the Trello gap analysis.
+
+- **Schema:** new `ChecklistItem` table (taskId, text, done, position, doneAt, createdAt). Apply with `npx prisma db push`.
+- **API:** `POST /api/checklist` with `{ taskId, text }` (1-300 characters, added at the end); `PATCH /api/checklist/:id` with `{ done }` or `{ text }`; `DELETE /api/checklist/:id`. Only the task's assignee or a supervisor of its team may change a checklist; anyone in the team can see it. Items come back with `GET /api/tasks/:id` in order, and `GET /api/tasks` adds `checklist: { done, total }`.
+- **Screen:** a Checklist section under the description with a progress bar; the card shows `done/total`, green when complete.
+- Ticking items does not move the task or count as evidence: a checklist is for planning, not proof of work.
+- **Pure helpers** in `services/checklist.js`, tested in `tests/checklist.test.js`.
+

@@ -12,6 +12,7 @@ const { notify } = require("../services/notifications");
 const { recordStatusChange } = require("../services/taskStatus");
 const { flowTimes } = require("../services/flow");
 const { notifyReviewersOnReview } = require("../services/automation");
+const { checklistProgress } = require("../services/checklist");
 const {
   getTaskWithTeam,
   canAccessTeam,
@@ -61,6 +62,7 @@ router.get("/", async (req, res) => {
       where,
       include: {
         assignedTo: { select: { id: true, name: true } },
+        checklistItems: { select: { done: true } },
         _count: {
           select: {
             evidence: { where: COUNTED_EVIDENCE },
@@ -73,11 +75,12 @@ router.get("/", async (req, res) => {
     });
 
     // Flatten _count into friendlier field names for the frontend.
-    const shaped = tasks.map(({ _count, ...task }) => ({
+    const shaped = tasks.map(({ _count, checklistItems, ...task }) => ({
       ...task,
       evidenceCount: _count.evidence,
       unresolvedAnomalyCount: _count.anomalies,
       commentCount: _count.comments,
+      checklist: checklistProgress(checklistItems), // { done, total } for the card
     }));
 
     res.json(shaped);
@@ -198,6 +201,7 @@ router.get("/:id", async (req, res) => {
           include: { user: { select: { id: true, name: true } } },
           orderBy: { createdAt: "asc" },
         },
+        checklistItems: { orderBy: { position: "asc" } },
       },
     });
 
