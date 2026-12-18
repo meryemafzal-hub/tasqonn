@@ -177,6 +177,7 @@ model Task {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
   completedAt  DateTime? // set when the task moves to DONE, cleared if it is reopened
+  assignedAt   DateTime? // when the current assignee got the task; null on tasks saved before this existed
 
   assignedTo User?   @relation("AssignedTasks", fields: [assignedToId], references: [id])
   project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)

@@ -18,7 +18,10 @@ const {
   ruleExactDuplicate,
   ruleDailyHours,
   ruleUnsupportedHours,
+  ruleIdleMember,
+  countDistinctTasks,
   BULK_WINDOW_MINUTES,
+  IDLE_DAYS,
 } = require("./rules");
 const { COUNTED_EVIDENCE } = require("./evidenceRules");
 const { minutesInProgress } = require("./flow");
@@ -97,12 +100,20 @@ async function checkSpeedAnomaly(taskId) {
   return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
-// 3. DUPLICATE_UPLOAD: Same fileHash uploaded on a different task.
+// 3. DUPLICATE_UPLOAD: Same fileHash uploaded on a different task of the SAME team.
+// Limited to the team like the near-duplicate check, so another team's files are never
+// compared and its task numbers never appear in a message.
 async function checkDuplicateUpload(taskId, fileHash) {
   if (!fileHash) return null;
 
+  const task = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: { project: { select: { teamId: true } } },
+  });
+  if (!task) return null;
+
   const duplicate = await prisma.evidenceFile.findFirst({
-    where: { fileHash, taskId: { not: taskId } },
+    where: { fileHash, taskId: { not: taskId }, task: { project: { teamId: task.project.teamId } } },
   });
   if (!duplicate) return null;
 
@@ -114,14 +125,16 @@ async function checkDuplicateUpload(taskId, fileHash) {
   return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
-// 5. BULK_CLOSURE: the same person moved 3+ tasks to DONE within 10 minutes.
-// Uses the activity feed ("moved to DONE" entries written by the task route).
-async function checkBulkClosure(taskId, actorName) {
+// 5. BULK_CLOSURE: the same person moved 3+ DIFFERENT tasks to DONE within 10 minutes.
+// Uses the status history, matched by user id (names are not unique). Only moves made by
+// the person count, not GitHub or automation moves.
+async function checkBulkClosure(taskId, actor) {
   const since = new Date(Date.now() - BULK_WINDOW_MINUTES * 60 * 1000);
-  const recent = await prisma.activityLog.count({
-    where: { actorName, action: "moved to DONE", createdAt: { gte: since } },
+  const recent = await prisma.taskStatusChange.findMany({
+    where: { changedById: actor.id, source: "USER", toStatus: "DONE", changedAt: { gte: since } },
+    select: { taskId: true },
   });
-  const finding = ruleBulkClosure({ actorName, closedInWindow: recent });
+  const finding = ruleBulkClosure({ actorName: actor.name, closedInWindow: countDistinctTasks(recent) });
   return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
@@ -211,38 +224,34 @@ async function verifyEvidenceFile(evidenceId, buffer, mimetype) {
   if (finding) await createAnomalyIfNew({ taskId: evidence.taskId, ...finding });
 }
 
-// 4. IDLE_MEMBER: Member with open tasks and zero activity in the last 7 days.
-async function checkIdleMembers() {
-  const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+// 4. IDLE_MEMBER: a member who has held open tasks for 7+ days with no activity in those 7 days.
+// Activity is matched by user id: time logged, a timer started, evidence uploaded or a task moved.
+async function checkIdleMembers(now = new Date()) {
+  const cutoff = new Date(now.getTime() - IDLE_DAYS * 24 * 60 * 60 * 1000);
   const openTasks = await prisma.task.findMany({
     where: { status: { in: ["TODO", "IN_PROGRESS"] }, assignedToId: { not: null } },
-    select: { id: true, assignedToId: true, assignedTo: { select: { name: true } } },
+    select: { id: true, assignedToId: true, assignedAt: true, createdAt: true },
   });
 
-  const flagged = [];
-  const checkedUsers = new Set();
-
+  // Group the open tasks by the person holding them.
+  const byUser = new Map();
   for (const t of openTasks) {
-    if (checkedUsers.has(t.assignedToId)) continue;
-    checkedUsers.add(t.assignedToId);
+    if (!byUser.has(t.assignedToId)) byUser.set(t.assignedToId, []);
+    byUser.get(t.assignedToId).push(t);
+  }
 
-    const [recentLogs, recentEvidence, recentActivity] = await Promise.all([
-      prisma.timeLog.count({ where: { userId: t.assignedToId, loggedAt: { gte: cutoff } } }),
-      prisma.evidenceFile.count({ where: { uploadedById: t.assignedToId, uploadedAt: { gte: cutoff } } }),
-      prisma.activityLog.count({
-        where: { actorName: t.assignedTo?.name || "", createdAt: { gte: cutoff } },
-      }),
+  const flagged = [];
+  for (const [userId, tasks] of byUser) {
+    const counts = await Promise.all([
+      prisma.timeLog.count({ where: { userId, loggedAt: { gte: cutoff } } }),
+      prisma.runningTimer.count({ where: { userId, startedAt: { gte: cutoff } } }),
+      prisma.evidenceFile.count({ where: { uploadedById: userId, uploadedAt: { gte: cutoff } } }),
+      prisma.taskStatusChange.count({ where: { changedById: userId, changedAt: { gte: cutoff } } }),
     ]);
+    const activityCount = counts.reduce((a, b) => a + b, 0);
 
-    if (recentLogs === 0 && recentEvidence === 0 && recentActivity === 0) {
-      const anomaly = await createAnomalyIfNew({
-        taskId: t.id,
-        type: "IDLE_MEMBER",
-        severity: "LOW",
-        message: "Assigned member has no logged activity in the last 7 days",
-      });
-      flagged.push(anomaly);
-    }
+    const finding = ruleIdleMember({ openTasks: tasks, activityCount, now });
+    if (finding) flagged.push(await createAnomalyIfNew(finding));
   }
   return flagged;
 }

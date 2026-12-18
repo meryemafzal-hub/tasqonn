@@ -145,6 +145,7 @@ router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
         priority: priority || "MEDIUM",
         storyPoints: storyPoints ?? 1,
         assignedToId: assignedToId ? Number(assignedToId) : null,
+        assignedAt: assignedToId ? new Date() : null,
         projectId: Number(projectId),
         dueDate: dueDate ? new Date(dueDate) : null,
       },
@@ -280,6 +281,8 @@ router.patch("/:id", async (req, res) => {
       if (data.assignedToId && !(await isTeamMember(data.assignedToId, teamId))) {
         return res.status(400).json({ error: "Assignee must be a member of the project's team" });
       }
+      // Restart the clock only when the assignee really changes (used by IDLE_MEMBER).
+      if (data.assignedToId !== task.assignedToId) data.assignedAt = data.assignedToId ? new Date() : null;
     }
     if (sentKeys.includes("dueDate")) {
       data.dueDate = req.body.dueDate ? new Date(req.body.dueDate) : null;
@@ -345,8 +348,8 @@ router.patch("/:id", async (req, res) => {
     // while GitHub verification runs in the background.
     if (data.status === "DONE") {
       await runAllRulesForTask(id);
-      const actor = await prisma.user.findUnique({ where: { id: req.user.id }, select: { name: true } });
-      if (actor) await checkBulkClosure(id, actor.name);
+      const actor = await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true, name: true } });
+      if (actor) await checkBulkClosure(id, actor);
       enqueue("verify-github", () => verifyTaskGithub(id));
     }
 

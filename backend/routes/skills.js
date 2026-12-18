@@ -209,7 +209,8 @@ router.post("/auto-assign/:taskId", requireRole("ADMIN", "SUPERVISOR"), async (r
 
     const updated = await prisma.task.update({
       where: { id: taskId },
-      data: { assignedToId: bestUser.id },
+      // Restart the assignment clock only when the assignee changes (used by IDLE_MEMBER).
+      data: task.assignedToId === bestUser.id ? { assignedToId: bestUser.id } : { assignedToId: bestUser.id, assignedAt: new Date() },
       include: { assignedTo: { select: { id: true, name: true, email: true } } },
     });
 

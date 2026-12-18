@@ -125,3 +125,34 @@ First item from the Trello gap analysis.
 - **Pure helpers** in `services/comments.js`, tested in `tests/comments.test.js`.
 - Comments cannot be edited, on purpose: a comment can be part of the record around a flag or an appeal.
 
+## 11. Normalised skill auto-assignment (branch `normalised-auto-assign`)
+
+The old score was `Σ 10 × skill level − 3 × open tasks`. Its weights had no source, and the two terms were on different scales, so how much workload mattered changed with the number of required skills.
+
+The new score is a **weighted sum model** (Fishburn, 1967), also called simple additive weighting, over two criteria normalised to 0..1:
+
+```
+skillMatch(m) = Σ m's levels in the required skills / (5 × number of required skills)
+load(m)       = open tasks of m / most open tasks of anyone in the team
+score(m)      = 0.7 × skillMatch(m) − 0.3 × load(m)
+```
+
+- Ties go to fewer open tasks, then the lower user id, so the result never depends on list order.
+- A task with no required skills is given to the least-loaded member.
+- Skill levels must be whole numbers from 1 to 5 (`POST /api/skills/user` now refuses others; old values outside the range are clamped).
+- The response adds `reason` (shown in the toast) and `ranking` (every member's skill match, load and score). The audit entry stores the winner's numbers.
+- Pure function in `services/autoAssign.js`, tested in `tests/autoAssign.test.js`. The weight `W_SKILL` can be passed in, so the evaluation can try 0.5 / 0.7 / 0.9.
+
+## 12. Anomaly rule fixes (branch `fix-anomaly-rules`)
+
+The rule functions in `services/rules.js` were right, but the code that gathers their inputs from the database had four faults. The evaluation harness calls the rule functions directly, so it could not see them; its results are unchanged.
+
+| Rule | Fault | Fix |
+|---|---|---|
+| `BULK_CLOSURE` | Counted "moved to DONE" entries, so moving one task to DONE three times counted as three closed tasks | Counts **distinct tasks** (`countDistinctTasks`), from the status history |
+| `BULK_CLOSURE`, `IDLE_MEMBER` | Matched people by **name** in the activity feed; names are not unique | Match by **user id**: status changes (`changedById`), time logs, timers, evidence uploads. Only a person's own moves count for bulk closure, not GitHub or automation moves |
+| `IDLE_MEMBER` | Flagged a member for a task assigned to them that same day | Only tasks **held for 7+ days** count. New column `Task.assignedAt`, set on create and on every reassignment (manual or auto-assign); older tasks fall back to `createdAt`. The flag goes on the task held longest and says for how long |
+| `DUPLICATE_UPLOAD` (exact) | Compared files across **all teams**, and the message showed another team's task number | Limited to the same team, like the near-duplicate check |
+
+- `ruleIdleMember` is a new pure function; tests in `tests/anomalyRules.test.js`.
+- **After pulling:** run `npx prisma db push` (adds `Task.assignedAt`). Open `IDLE_MEMBER` flags raised under the old rule stay open until a supervisor closes them.

@@ -9,6 +9,8 @@ const BULK_MIN_TASKS = 3;
 const DAILY_LONG_HOURS = 12; // more than this in one day is unusual
 const DAILY_EXTREME_HOURS = 16; // more than this leaves under 8 hours for everything else
 const UNSUPPORTED_MIN_HOURS = 4;
+const IDLE_DAYS = 7; // no activity for this long, on a task held at least this long
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // DONE with no evidence that counts. evidenceCount excludes rejected files;
 // rejectedCount only makes the message clearer.
@@ -109,6 +111,35 @@ function ruleBulkClosure({ actorName, closedInWindow }) {
   };
 }
 
+// How many different tasks are in a list of status changes. Moving the same task to DONE,
+// back, and to DONE again is still one closed task, not several.
+function countDistinctTasks(changes) {
+  return new Set(changes.map((c) => c.taskId)).size;
+}
+
+// A member with open tasks and no activity at all in the last IDLE_DAYS days.
+// Only tasks the member has held for at least IDLE_DAYS count: a task assigned yesterday
+// cannot show a week without work. assignedAt is null on tasks saved before it existed;
+// then the creation date is used instead.
+// openTasks: [{ id, assignedAt, createdAt }]. Returns a finding for the longest-held task, or null.
+function ruleIdleMember({ openTasks, activityCount, now = new Date() }) {
+  if (activityCount > 0) return null;
+  const heldSince = (t) => new Date(t.assignedAt || t.createdAt).getTime();
+  const cutoff = now.getTime() - IDLE_DAYS * DAY_MS;
+  const longHeld = openTasks.filter((t) => heldSince(t) <= cutoff).sort((a, b) => heldSince(a) - heldSince(b));
+  if (longHeld.length === 0) return null;
+
+  const oldest = longHeld[0];
+  const heldDays = Math.floor((now.getTime() - heldSince(oldest)) / DAY_MS);
+  return {
+    taskId: oldest.id,
+    type: "IDLE_MEMBER",
+    severity: "LOW",
+    message: `Assigned member has no logged activity in the last ${IDLE_DAYS} days (task held for ${heldDays} days)`,
+    details: { idleDays: IDLE_DAYS, heldDays, openTasksHeldLong: longHeld.length },
+  };
+}
+
 // Exact copy: another task already has a file (or commit link) with the same SHA-256.
 function ruleExactDuplicate({ fileHash, otherTaskHashes, matchedTaskId = null }) {
   if (!fileHash || !otherTaskHashes.includes(fileHash)) return null;
@@ -128,6 +159,9 @@ module.exports = {
   ruleDailyHours,
   ruleUnsupportedHours,
   ruleExactDuplicate,
+  ruleIdleMember,
+  countDistinctTasks,
   BULK_WINDOW_MINUTES,
+  IDLE_DAYS,
   BULK_MIN_TASKS,
 };
