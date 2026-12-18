@@ -9,6 +9,8 @@ const { appendAudit } = require("../services/audit");
 const { COUNTED_EVIDENCE } = require("../services/evidenceRules");
 const { emitActivity } = require("../services/activityFeed");
 const { notify } = require("../services/notifications");
+const { recordStatusChange } = require("../services/taskStatus");
+const { flowTimes } = require("../services/flow");
 const {
   getTaskWithTeam,
   canAccessTeam,
@@ -118,6 +120,8 @@ router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
       },
       include: { assignedTo: { select: { id: true, name: true } } },
     });
+    // The first history row: cycle and lead time are measured from here.
+    await recordStatusChange({ taskId: task.id, fromStatus: null, toStatus: task.status, changedById: req.user.id });
 
     await notify({
       userIds: [task.assignedToId],
@@ -158,6 +162,7 @@ router.get("/:id", async (req, res) => {
         anomalies: { orderBy: { detectedAt: "desc" } },
         requiredSkills: { include: { skill: true } },
         project: { select: { teamId: true } },
+        statusChanges: { orderBy: { changedAt: "asc" } },
       },
     });
 
@@ -167,7 +172,8 @@ router.get("/:id", async (req, res) => {
     if (!(await canAccessTeam(req.user, task.project.teamId))) {
       return res.status(403).json({ error: "Forbidden: not your team" });
     }
-    res.json(task);
+    // flow is null for tasks created before status history was recorded.
+    res.json({ ...task, flow: flowTimes(task.statusChanges) });
   } catch (err) {
     console.error("get task error:", err);
     res.status(500).json({ error: "Failed to fetch task" });
@@ -257,6 +263,7 @@ router.patch("/:id", async (req, res) => {
 
     // Record a status change in the lightweight activity feed.
     if (data.status && data.status !== task.status) {
+      await recordStatusChange({ taskId: id, fromStatus: task.status, toStatus: data.status, changedById: req.user.id });
       const actor = await prisma.user.findUnique({
         where: { id: req.user.id },
         select: { name: true },

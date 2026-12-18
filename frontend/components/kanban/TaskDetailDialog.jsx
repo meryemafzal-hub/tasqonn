@@ -25,7 +25,7 @@ import {
 
 import api, { errorInfo } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { STATUS_META, PRIORITY_META, EVIDENCE_STATUS_META } from "@/lib/ui";
+import { STATUS_META, PRIORITY_META, EVIDENCE_STATUS_META, fmtDuration } from "@/lib/ui";
 import AvatarInitials from "@/components/ui/avatar-initials";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -306,6 +306,8 @@ export default function TaskDetailDialog({
               />
 
               <TimeLogsSection taskId={detail.id} logs={detail.timeLogs} totalHours={totalHours} canLog={canLog} onChanged={refresh} />
+
+              <StatusHistorySection changes={detail.statusChanges || []} flow={detail.flow} />
             </div>
 
             {/* Meta sidebar */}
@@ -360,6 +362,15 @@ export default function TaskDetailDialog({
                   onSaved={refresh}
                 />
               </MetaRow>
+              <MetaRow icon={Clock} label="Lead / cycle time">
+                {detail.flow ? (
+                  <span className="font-mono text-xs">
+                    {fmtDuration(detail.flow.leadHours)} / {fmtDuration(detail.flow.cycleHours)}
+                  </span>
+                ) : (
+                  <span className="text-xs text-muted-foreground">Not recorded</span>
+                )}
+              </MetaRow>
               <MetaRow icon={FolderKanban} label="Project">{projectName || "—"}</MetaRow>
               <MetaRow icon={Flag} label="Required Skills">
                 <TaskSkillsEditor
@@ -374,6 +385,36 @@ export default function TaskDetailDialog({
         ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ---------- Status history ----------
+const SOURCE_LABEL = { USER: "", GITHUB: " · by GitHub", AUTOMATION: " · by a rule" };
+
+function StatusHistorySection({ changes, flow }) {
+  if (changes.length === 0) return null;
+  return (
+    <section>
+      <SectionLabel>Status history</SectionLabel>
+      {flow && (
+        <p className="mb-2 text-xs text-muted-foreground">
+          Time in To Do {fmtDuration(flow.hoursInStatus.TODO)} · In Progress {fmtDuration(flow.hoursInStatus.IN_PROGRESS)} · In
+          Review {fmtDuration(flow.hoursInStatus.IN_REVIEW)}
+        </p>
+      )}
+      <ol className="flex flex-col gap-1.5">
+        {changes.map((c) => (
+          <li key={c.id} className="flex items-center justify-between gap-2 text-xs">
+            <span>
+              {c.fromStatus ? `${STATUS_META[c.fromStatus].label} → ` : "Created in "}
+              <span className="font-medium">{STATUS_META[c.toStatus].label}</span>
+              <span className="text-muted-foreground">{SOURCE_LABEL[c.source] || ""}</span>
+            </span>
+            <span className="shrink-0 font-mono text-muted-foreground">{fmtDate(c.changedAt)}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

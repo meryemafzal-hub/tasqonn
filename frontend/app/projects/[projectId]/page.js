@@ -24,6 +24,7 @@ import NewTaskDialog from "@/components/kanban/NewTaskDialog";
 import TaskDetailDialog from "@/components/kanban/TaskDetailDialog";
 import SprintPanel from "@/components/kanban/SprintPanel";
 import IntegrityPanel from "@/components/kanban/IntegrityPanel";
+import FlowPanel from "@/components/kanban/FlowPanel";
 import { Download } from "lucide-react";
 
 const STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
@@ -257,6 +258,13 @@ export default function ProjectBoardPage({ params }) {
           >
             Sprints & Burndown
           </Button>
+          <Button
+            size="sm"
+            variant={activeTab === "flow" ? "default" : "ghost"}
+            onClick={() => setActiveTab("flow")}
+          >
+            Flow
+          </Button>
           {isTeamSupervisor && (
             <Button
               size="sm"
@@ -271,6 +279,8 @@ export default function ProjectBoardPage({ params }) {
 
       {activeTab === "integrity" && isTeamSupervisor ? (
         <IntegrityPanel project={project} onProjectChanged={fetchAll} />
+      ) : activeTab === "flow" ? (
+        <FlowPanel projectId={project.id} onTaskClick={(task) => setSelectedTask(task)} />
       ) : activeTab === "sprints" ? (
         <SprintPanel
           projectId={project.id}

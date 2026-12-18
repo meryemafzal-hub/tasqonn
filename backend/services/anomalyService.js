@@ -21,6 +21,7 @@ const {
   BULK_WINDOW_MINUTES,
 } = require("./rules");
 const { COUNTED_EVIDENCE } = require("./evidenceRules");
+const { minutesInProgress } = require("./flow");
 
 // `score` (0-100) and `details` (the numbers behind the message) are optional;
 // they feed the risk model and make every flag explainable.
@@ -70,9 +71,13 @@ async function checkNoEvidence(taskId) {
   return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 
-// 2. SPEED_ANOMALY: Task marked DONE suspiciously fast (< 5 mins from creation and < 0.25h logged).
+// 2. SPEED_ANOMALY: Task marked DONE suspiciously fast (< 5 mins from creation, or < 5 mins
+// In Progress when the status history is complete) with < 0.25h logged.
 async function checkSpeedAnomaly(taskId) {
-  const task = await prisma.task.findUnique({ where: { id: taskId } });
+  const task = await prisma.task.findUnique({
+    where: { id: taskId },
+    include: { statusChanges: true },
+  });
   if (!task || task.status !== "DONE") return null;
 
   const ageMinutes = (Date.now() - new Date(task.createdAt).getTime()) / 60000;
@@ -82,7 +87,12 @@ async function checkSpeedAnomaly(taskId) {
   });
   const totalHours = logs._sum.hours || 0;
 
-  const finding = ruleSpeed({ status: task.status, ageMinutes, hoursLogged: totalHours });
+  const finding = ruleSpeed({
+    status: task.status,
+    ageMinutes,
+    hoursLogged: totalHours,
+    inProgressMinutes: minutesInProgress(task.statusChanges),
+  });
   return finding ? createAnomalyIfNew({ taskId, ...finding }) : null;
 }
 

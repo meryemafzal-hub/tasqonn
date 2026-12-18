@@ -27,16 +27,33 @@ function ruleNoEvidence({ status, evidenceCount, rejectedCount = 0 }) {
 }
 
 // DONE within minutes of creation with almost no hours logged.
-function ruleSpeed({ status, ageMinutes, hoursLogged }) {
-  if (status !== "DONE") return null;
-  if (ageMinutes >= SPEED_MAX_MINUTES || hoursLogged >= SPEED_MAX_HOURS) return null;
-  return {
-    type: "SPEED_ANOMALY",
-    severity: "HIGH",
-    score: 70,
-    message: `Task completed in ${Math.max(1, Math.round(ageMinutes))}m with ${hoursLogged}h logged`,
-    details: { ageMinutes, hoursLogged },
-  };
+// inProgressMinutes (optional) is the time the task really spent In Progress, from its status
+// history. With it, an old task that jumped to DONE without real work time is caught too.
+// It is left out when the task has no full history, and then the rule works as before.
+function ruleSpeed({ status, ageMinutes, hoursLogged, inProgressMinutes = null }) {
+  if (status !== "DONE" || hoursLogged >= SPEED_MAX_HOURS) return null;
+  if (ageMinutes < SPEED_MAX_MINUTES) {
+    return {
+      type: "SPEED_ANOMALY",
+      severity: "HIGH",
+      score: 70,
+      message: `Task completed in ${Math.max(1, Math.round(ageMinutes))}m with ${hoursLogged}h logged`,
+      details: { ageMinutes, hoursLogged },
+    };
+  }
+  if (inProgressMinutes !== null && inProgressMinutes < SPEED_MAX_MINUTES) {
+    return {
+      type: "SPEED_ANOMALY",
+      severity: "MEDIUM",
+      score: 55,
+      message:
+        inProgressMinutes === 0
+          ? `Task went to DONE without ever being In Progress, with ${hoursLogged}h logged`
+          : `Task spent only ${Math.max(1, Math.round(inProgressMinutes))}m In Progress with ${hoursLogged}h logged`,
+      details: { ageMinutes, inProgressMinutes, hoursLogged },
+    };
+  }
+  return null;
 }
 
 // One person claims too many hours for a single day, added up over all their tasks.

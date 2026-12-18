@@ -58,3 +58,11 @@ export function avatarGradient(name = "") {
   for (let i = 0; i < name.length; i++) sum += name.charCodeAt(i);
   return AVATAR_GRADIENTS[sum % AVATAR_GRADIENTS.length];
 }
+
+// Hours as a short duration: "25m", "6.5h", "3.2d". null/undefined shows a dash.
+export function fmtDuration(hours) {
+  if (hours === null || hours === undefined) return "—";
+  if (hours < 1) return `${Math.round(hours * 60)}m`;
+  if (hours < 48) return `${Math.round(hours * 10) / 10}h`;
+  return `${Math.round((hours / 24) * 10) / 10}d`;
+}
