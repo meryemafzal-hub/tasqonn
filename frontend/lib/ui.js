@@ -66,3 +66,16 @@ export function fmtDuration(hours) {
   if (hours < 48) return `${Math.round(hours * 10) / 10}h`;
   return `${Math.round((hours / 24) * 10) / 10}d`;
 }
+
+// Which group a task falls in on the My Tasks page, by its due date (the user's own day).
+export const DUE_GROUPS = ["Overdue", "Today", "This week", "Later", "No due date"];
+
+export function dueGroup(dueDate, now = new Date()) {
+  if (!dueDate) return "No due date";
+  const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((startOfDay(new Date(dueDate)) - startOfDay(now)) / 86400000);
+  if (days < 0) return "Overdue";
+  if (days === 0) return "Today";
+  if (days <= 7) return "This week";
+  return "Later";
+}

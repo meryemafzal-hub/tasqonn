@@ -84,6 +84,33 @@ router.get("/", async (req, res) => {
   }
 });
 
+// GET /api/tasks/mine?scope=open|all → every task assigned to me, across all my teams.
+// "open" (the default) leaves out DONE tasks. Defined before "/:id" so "mine" is not read as an id.
+router.get("/mine", async (req, res) => {
+  try {
+    const teamIds = await accessibleTeamIds(req.user);
+    const where = { assignedToId: req.user.id };
+    // Only teams I still belong to: a task from a team I left stays hidden.
+    if (teamIds) where.project = { teamId: { in: teamIds } };
+    if (req.query.scope !== "all") where.status = { not: "DONE" };
+
+    const tasks = await prisma.task.findMany({
+      where,
+      include: {
+        project: { select: { id: true, name: true, team: { select: { id: true, name: true } } } },
+        _count: { select: { anomalies: { where: { resolved: false } } } },
+      },
+      // Tasks with a due date first (soonest first), then the rest.
+      orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }],
+    });
+
+    res.json(tasks.map(({ _count, ...task }) => ({ ...task, unresolvedAnomalyCount: _count.anomalies })));
+  } catch (err) {
+    console.error("my tasks error:", err);
+    res.status(500).json({ error: "Failed to fetch your tasks" });
+  }
+});
+
 // POST /api/tasks → create a task (supervisors only).
 router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {

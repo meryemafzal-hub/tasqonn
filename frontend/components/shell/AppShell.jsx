@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "next-themes";
 import {
   LayoutDashboard,
+  ListTodo,
   Users,
   PanelLeftClose,
   PanelLeft,
@@ -65,6 +66,13 @@ export default function AppShell({ children, breadcrumb = [] }) {
             icon={LayoutDashboard}
             label="Dashboard"
             active={pathname === "/dashboard"}
+            collapsed={collapsed}
+          />
+          <NavItem
+            href="/my-tasks"
+            icon={ListTodo}
+            label="My Tasks"
+            active={pathname === "/my-tasks"}
             collapsed={collapsed}
           />
 
