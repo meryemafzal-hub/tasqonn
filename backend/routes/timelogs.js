@@ -13,6 +13,8 @@ const { checkDailyHours, checkUnsupportedHours } = require("../services/anomalyS
 const { cleanWorkDate, toDateText } = require("../services/workDate");
 const { timerToLog } = require("../services/timer");
 const { runAutomation } = require("../services/automation");
+const { isValidId } = require("../middleware/validateIds");
+const { cleanText, MAX_LENGTH } = require("../services/inputRules");
 
 const router = express.Router();
 
@@ -43,6 +45,9 @@ router.post("/", async (req, res) => {
     if (!taskId || hours == null) {
       return res.status(400).json({ error: "taskId and hours are required" });
     }
+    if (!isValidId(taskId)) return res.status(400).json({ error: "taskId must be a positive whole number" });
+    const cleanNote = cleanText(note, { field: "note", max: MAX_LENGTH.note });
+    if (cleanNote.error) return res.status(400).json({ error: cleanNote.error });
     const numericHours = Number(hours);
     if (Number.isNaN(numericHours) || numericHours <= 0) {
       return res.status(400).json({ error: "hours must be a positive number" });
@@ -71,7 +76,7 @@ router.post("/", async (req, res) => {
         taskId: Number(taskId),
         userId: req.user.id,
         hours: numericHours,
-        note: note || null,
+        note: cleanNote.value,
         workDate: day,
       },
       include: { user: { select: { id: true, name: true } } },
@@ -107,6 +112,7 @@ router.get("/timer", async (req, res) => {
 // POST /api/timelogs/timer/start { taskId } -> start a timer on a task I may log time on.
 router.post("/timer/start", async (req, res) => {
   try {
+    if (!isValidId(req.body.taskId)) return res.status(400).json({ error: "taskId must be a positive whole number" });
     const task = await getTaskWithTeam(Number(req.body.taskId));
     if (!task) return res.status(404).json({ error: "Task not found" });
     if (!(await canLogTime(req.user, task))) {
@@ -141,6 +147,8 @@ router.post("/timer/stop", async (req, res) => {
   try {
     const timer = await prisma.runningTimer.findUnique({ where: { userId: req.user.id }, include: TIMER_INCLUDE });
     if (!timer) return res.status(404).json({ error: "No timer is running" });
+    const stopNote = cleanText(req.body?.note, { field: "note", max: MAX_LENGTH.note });
+    if (stopNote.error) return res.status(400).json({ error: stopNote.error });
 
     // The person may have left the team or been unassigned while the timer ran.
     const task = await getTaskWithTeam(timer.taskId);
@@ -164,7 +172,7 @@ router.post("/timer/stop", async (req, res) => {
           taskId: timer.taskId,
           userId: req.user.id,
           hours: result.hours,
-          note: req.body?.note || null,
+          note: stopNote.value,
           workDate: result.workDate,
           source: "TIMER",
           startedAt: timer.startedAt,
@@ -198,6 +206,9 @@ router.delete("/timer", async (req, res) => {
 // GET /api/timelogs?taskId=... → logs for a task (newest first).
 router.get("/", async (req, res) => {
   try {
+    if (req.query.taskId && !isValidId(req.query.taskId)) {
+      return res.status(400).json({ error: "taskId must be a positive whole number" });
+    }
     const taskId = req.query.taskId ? Number(req.query.taskId) : undefined;
 
     // One task: the user must belong to its team. No task: only logs of the user's teams.
@@ -230,10 +241,10 @@ router.get("/", async (req, res) => {
 // GET /api/timelogs/summary?projectId=... → total hours per user for a project.
 router.get("/summary", async (req, res) => {
   try {
-    const projectId = req.query.projectId ? Number(req.query.projectId) : undefined;
-    if (!projectId) {
-      return res.status(400).json({ error: "projectId is required" });
+    if (!isValidId(req.query.projectId)) {
+      return res.status(400).json({ error: "projectId is required (a positive whole number)" });
     }
+    const projectId = Number(req.query.projectId);
 
     const teamId = await getProjectTeamId(projectId);
     if (teamId === null) return res.status(404).json({ error: "Project not found" });

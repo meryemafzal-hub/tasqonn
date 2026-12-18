@@ -37,7 +37,7 @@ import {
 const signupSchema = z.object({
   name: z.string().min(2, "Name is too short"),
   email: z.string().email("Enter a valid email"),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+  password: z.string().min(8, "Password must be at least 8 characters").max(72, "Password must be at most 72 characters"),
   role: z.enum(["SUPERVISOR", "MEMBER"]),
 });
 
@@ -203,7 +203,7 @@ export default function SignupPage() {
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                        Password (minimum 6 characters)
+                        Password (minimum 8 characters)
                       </FormLabel>
                       <FormControl>
                         <div className="relative">

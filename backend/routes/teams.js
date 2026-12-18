@@ -4,6 +4,7 @@ const { addIdChecks } = require("../middleware/validateIds");
 const prisma = require("../prisma/client");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { canAccessTeam, canSuperviseTeam } = require("../services/access");
+const { cleanText, cleanDate, MAX_LENGTH } = require("../services/inputRules");
 
 const router = express.Router();
 addIdChecks(router); // ":id"-style parameters must be whole numbers
@@ -29,15 +30,15 @@ router.get("/", async (req, res) => {
 // POST /api/teams → create a team; creator becomes a SUPERVISOR member.
 router.post("/", requireRole("SUPERVISOR", "ADMIN"), async (req, res) => {
   try {
-    const { name, description } = req.body;
-    if (!name) {
-      return res.status(400).json({ error: "name is required" });
-    }
+    const name = cleanText(req.body.name, { field: "name", max: MAX_LENGTH.name, required: true });
+    const description = cleanText(req.body.description, { field: "description", max: MAX_LENGTH.description });
+    const invalid = name.error || description.error;
+    if (invalid) return res.status(400).json({ error: invalid });
 
     const team = await prisma.team.create({
       data: {
-        name,
-        description: description || null,
+        name: name.value,
+        description: description.value,
         members: {
           create: { userId: req.user.id, roleInTeam: "SUPERVISOR" },
         },

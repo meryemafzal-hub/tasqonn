@@ -6,6 +6,7 @@ const { getTaskWithTeam, canSuperviseTeam, accessibleTeamIds } = require("../ser
 const { rankCandidates, explainChoice, MIN_LEVEL, MAX_LEVEL } = require("../services/autoAssign");
 const { appendAudit } = require("../services/audit");
 const { notify } = require("../services/notifications");
+const { cleanText, MAX_LENGTH } = require("../services/inputRules");
 
 const router = express.Router();
 addIdChecks(router); // ":id"-style parameters must be whole numbers
@@ -36,12 +37,12 @@ router.get("/", async (req, res) => {
 // POST /api/skills -> create a skill
 router.post("/", async (req, res) => {
   try {
-    const { name } = req.body;
-    if (!name || !name.trim()) return res.status(400).json({ error: "name is required" });
+    const name = cleanText(req.body.name, { field: "name", max: MAX_LENGTH.name, required: true });
+    if (name.error) return res.status(400).json({ error: name.error });
     const skill = await prisma.skill.upsert({
-      where: { name: name.trim() },
+      where: { name: name.value },
       update: {},
-      create: { name: name.trim() },
+      create: { name: name.value },
     });
     res.status(201).json(skill);
   } catch (err) {
@@ -53,10 +54,10 @@ router.post("/", async (req, res) => {
 // POST /api/skills/user -> attach a skill to a user (defaults to current user)
 router.post("/user", async (req, res) => {
   try {
-    const { skillName, level = 3, userId } = req.body;
-    if (!skillName || !skillName.trim()) {
-      return res.status(400).json({ error: "skillName is required" });
-    }
+    const { level = 3, userId } = req.body;
+    const checkedName = cleanText(req.body.skillName, { field: "skillName", max: MAX_LENGTH.name, required: true });
+    if (checkedName.error) return res.status(400).json({ error: checkedName.error });
+    const skillName = checkedName.value;
     // Auto-assign scales levels to 0..1, so they must stay inside 1..5.
     if (!Number.isInteger(Number(level)) || Number(level) < MIN_LEVEL || Number(level) > MAX_LEVEL) {
       return res.status(400).json({ error: `level must be a whole number from ${MIN_LEVEL} to ${MAX_LEVEL}` });
@@ -77,9 +78,9 @@ router.post("/user", async (req, res) => {
     }
 
     const skill = await prisma.skill.upsert({
-      where: { name: skillName.trim() },
+      where: { name: skillName },
       update: {},
-      create: { name: skillName.trim() },
+      create: { name: skillName },
     });
 
     const userSkill = await prisma.userSkill.upsert({
@@ -129,6 +130,12 @@ router.post("/task/:taskId", async (req, res) => {
   try {
     const taskId = Number(req.params.taskId);
     const { skillNames = [] } = req.body;
+    if (!Array.isArray(skillNames) || skillNames.length > 20) {
+      return res.status(400).json({ error: "skillNames must be a list of at most 20 names" });
+    }
+    if (skillNames.some((n) => typeof n !== "string" || n.trim().length > MAX_LENGTH.name)) {
+      return res.status(400).json({ error: `Each skill name must be text of at most ${MAX_LENGTH.name} characters` });
+    }
 
     const owned = await getTaskWithTeam(taskId);
     if (!owned) return res.status(404).json({ error: "Task not found" });
