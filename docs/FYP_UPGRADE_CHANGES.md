@@ -167,3 +167,14 @@ Second item from the Trello gap analysis.
 - Ticking items does not move the task or count as evidence: a checklist is for planning, not proof of work.
 - **Pure helpers** in `services/checklist.js`, tested in `tests/checklist.test.js`.
 
+## 14. Labels and board filters (branch `task-labels`)
+
+Third item from the Trello gap analysis.
+
+- **Schema:** new `Label` table (projectId, name, color; names unique per project) and `TaskLabel` join table. Apply with `npx prisma db push`.
+- **API:** `GET /api/labels?projectId=`; `POST /api/labels` with `{ projectId, name, color }`; `PATCH` and `DELETE /api/labels/:id`; `PUT /api/labels/task/:taskId` with `{ labelIds }` sets exactly those labels. Anyone in the team can see labels; only a supervisor of the team can create, change or put them on tasks, the same rule as for other task fields. A task may only carry labels of its own project. Tasks come back with `labels: [{ id, name, color }]`.
+- **Colours:** a fixed set of nine (`LABEL_COLORS` in `services/labels.js`, mapped to Tailwind classes in `frontend/lib/labels.js`).
+- **Screen:** label chips on cards; a Labels row in the task dialog where a supervisor clicks labels on and off or creates a new one. Renaming and deleting a label exist in the API only for now.
+- **Filter bar** above the Board and Calendar tabs: search (title, description or `#id`), assignee (or unassigned), label, priority, and due date (overdue, due in 7 days, no due date). It only changes what is shown; the header numbers still count every task. Filter logic is a plain function, `matchesFilter` in `frontend/lib/labels.js`.
+- **Pure helpers** in `services/labels.js`, tested in `tests/labels.test.js`.
+

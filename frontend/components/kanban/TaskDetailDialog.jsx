@@ -25,6 +25,7 @@ import {
   Trash2,
   Square,
   CheckSquare,
+  Tag,
 } from "lucide-react";
 
 import api, { errorInfo } from "@/lib/api";
@@ -37,6 +38,8 @@ import { Textarea } from "@/components/ui/textarea";
 import ErrorState from "@/components/ErrorState";
 import TaskDetailSkeleton from "@/components/skeletons/TaskDetailSkeleton";
 import TimerControl from "@/components/kanban/TimerControl";
+import LabelChip from "@/components/kanban/LabelChip";
+import { COLOR_NAMES, labelClasses } from "@/lib/labels";
 import {
   Select,
   SelectContent,
@@ -215,6 +218,8 @@ export default function TaskDetailDialog({
   currentUser,
   isTeamSupervisor,
   projectName,
+  projectId,
+  projectLabels = [],
   onChanged,
 }) {
   const [detail, setDetail] = useState(null);
@@ -377,6 +382,16 @@ export default function TaskDetailDialog({
                   </span>
                 )}
               </MetaRow>
+              <MetaRow icon={Tag} label="Labels">
+                <LabelsEditor
+                  taskId={detail.id}
+                  projectId={projectId}
+                  taskLabels={detail.labels || []}
+                  projectLabels={projectLabels}
+                  canEdit={isTeamSupervisor}
+                  onChanged={refresh}
+                />
+              </MetaRow>
               <MetaRow icon={Calendar} label="Due date">
                 {detail.dueDate ? new Date(detail.dueDate).toLocaleDateString() : "—"}
               </MetaRow>
@@ -412,6 +427,133 @@ export default function TaskDetailDialog({
         ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ---------- Labels ----------
+// Shows the task's labels. A supervisor can open the picker, click labels on and off,
+// and create a new label for the project (which is put on this task straight away).
+function LabelsEditor({ taskId, projectId, taskLabels, projectLabels, canEdit, onChanged }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState("");
+  const [color, setColor] = useState(COLOR_NAMES[0]);
+
+  const selectedIds = taskLabels.map((l) => l.id);
+
+  async function saveLabels(ids) {
+    setBusy(true);
+    try {
+      await api.put(`/labels/task/${taskId}`, { labelIds: ids });
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Couldn't update the labels.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggle(id) {
+    saveLabels(selectedIds.includes(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]);
+  }
+
+  async function createLabel(e) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      const { data } = await api.post("/labels", { projectId, name, color });
+      await api.put(`/labels/task/${taskId}`, { labelIds: [...selectedIds, data.id] });
+      setName("");
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Couldn't create the label.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {taskLabels.length > 0 ? (
+        <div className="flex flex-wrap gap-1">
+          {taskLabels.map((l) => (
+            <LabelChip key={l.id} label={l} />
+          ))}
+        </div>
+      ) : (
+        <span className="text-muted-foreground">None</span>
+      )}
+
+      {canEdit && !editing && (
+        <Button size="sm" variant="outline" className="h-7 w-fit text-xs" onClick={() => setEditing(true)}>
+          Edit labels
+        </Button>
+      )}
+
+      {canEdit && editing && (
+        <div className="grid gap-2 rounded-lg border border-border/60 p-2">
+          {projectLabels.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {projectLabels.map((l) => {
+                const on = selectedIds.includes(l.id);
+                return (
+                  <button
+                    key={l.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => toggle(l.id)}
+                    aria-pressed={on}
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[10px] font-medium transition-opacity disabled:cursor-wait",
+                      labelClasses(l.color),
+                      on ? "ring-1 ring-white/60" : "opacity-50 hover:opacity-100"
+                    )}
+                  >
+                    {on && <Check className="mr-0.5 inline h-2.5 w-2.5" />}
+                    {l.name}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">This project has no labels yet.</p>
+          )}
+
+          <form onSubmit={createLabel} className="flex flex-col gap-1.5">
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="New label"
+              maxLength={30}
+              className="h-7 text-xs"
+              aria-label="New label name"
+            />
+            <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Label colour">
+              {COLOR_NAMES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  role="radio"
+                  aria-checked={color === c}
+                  aria-label={c}
+                  onClick={() => setColor(c)}
+                  className={cn("h-4 w-4 rounded-full border", labelClasses(c), color === c && "ring-2 ring-white/70")}
+                />
+              ))}
+            </div>
+            <div className="flex gap-1.5">
+              <Button type="submit" size="sm" className="h-7 text-xs" disabled={busy || !name.trim()}>
+                Add
+              </Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEditing(false)}>
+                Done
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
   );
 }
 

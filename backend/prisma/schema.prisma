@@ -147,6 +147,7 @@ model Project {
   sprints      Sprint[]
   githubPullRequests GithubPullRequest[]
   statusSnapshots    StatusSnapshot[]
+  labels             Label[]
 }
 
 model Sprint {
@@ -192,6 +193,7 @@ model Task {
   runningTimers  RunningTimer[]
   comments       Comment[]
   checklistItems ChecklistItem[]
+  labels         TaskLabel[]
 }
 
 // One line of a task's checklist (subtasks). Kept in `position` order; ticking it sets doneAt.
@@ -422,4 +424,31 @@ model AuditLog {
   prevHash  String
   hash      String
   createdAt DateTime
+}
+
+// A coloured label that belongs to one project (like Trello's labels). Names are unique per project.
+// color is one of the names in services/labels.js (LABEL_COLORS).
+model Label {
+  id        Int      @id @default(autoincrement())
+  projectId Int
+  name      String
+  color     String
+  createdAt DateTime @default(now())
+
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks   TaskLabel[]
+
+  @@unique([projectId, name])
+}
+
+// Which labels a task carries.
+model TaskLabel {
+  id      Int @id @default(autoincrement())
+  taskId  Int
+  labelId Int
+
+  task  Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  label Label @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, labelId])
 }

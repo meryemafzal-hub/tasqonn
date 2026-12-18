@@ -7,6 +7,7 @@ import { Calendar, AlertTriangle, Paperclip, CheckCircle2, MessageSquare, ListCh
 import { cn } from "@/lib/utils";
 import { PRIORITY_META } from "@/lib/ui";
 import AvatarInitials from "@/components/ui/avatar-initials";
+import LabelChip from "@/components/kanban/LabelChip";
 import {
   Tooltip,
   TooltipContent,
@@ -27,6 +28,14 @@ function CardBody({ task, overlay }) {
           : "card-hover border-white/[0.08] bg-[#0c1018]/90 backdrop-blur-xl hover:border-emerald-500/35 hover:shadow-[0_12px_28px_-12px_rgba(0,0,0,0.85)]"
       )}
     >
+      {task.labels?.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1">
+          {task.labels.map((label) => (
+            <LabelChip key={label.id} label={label} />
+          ))}
+        </div>
+      )}
+
       <div className="flex items-start justify-between gap-2">
         <p className="line-clamp-2 text-sm font-medium leading-snug text-slate-100 group-hover:text-white transition-colors">
           {task.title}
