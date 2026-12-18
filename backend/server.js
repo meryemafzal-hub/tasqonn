@@ -31,18 +31,47 @@ const { userFromToken } = require("./middleware/auth");
 const { memberTeamIds } = require("./services/access");
 const { startCronJobs } = require("./services/cronService");
 const { setIo } = require("./services/notifications");
+const { securityHeaders } = require("./middleware/securityHeaders");
+const { rateLimit } = require("./middleware/rateLimit");
 
 const app = express();
 
+// Do not announce "X-Powered-By: Express" to attackers.
+app.disable("x-powered-by");
+
+// Behind a proxy (Render, Railway, Nginx, ...) set TRUST_PROXY=1 in .env (the number of
+// proxies in front of the server), so req.ip is the visitor's address and not the proxy's.
+// Left unset, X-Forwarded-For is ignored, so nobody can fake their IP to dodge rate limits.
+const trustProxy = Number(process.env.TRUST_PROXY);
+if (Number.isInteger(trustProxy) && trustProxy > 0) app.set("trust proxy", trustProxy);
+
 // ---------- Global middleware ----------
+app.use(securityHeaders);
+
 // Only the frontend origin(s) listed in CORS_ORIGIN (comma-separated) may call the API.
 const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:3000")
   .split(",")
-  .map((o) => o.trim());
+  .map((o) => o.trim())
+  .filter(Boolean);
+if (process.env.NODE_ENV === "production" && !process.env.CORS_ORIGIN) {
+  throw new Error("Set CORS_ORIGIN in backend/.env to your frontend's address before running in production");
+}
+if (allowedOrigins.includes("*")) {
+  throw new Error('CORS_ORIGIN must list real addresses, not "*"');
+}
 app.use(cors({ origin: allowedOrigins }));
+
+// Every IP address: at most API_RATE_LIMIT requests per 5 minutes (default 1000), which
+// normal use never reaches. Raise it in .env if many people share one network (a campus
+// Wi-Fi shows up as one IP). Stricter limits sit on login and uploads.
+const apiRateLimit = Number(process.env.API_RATE_LIMIT) || 1000;
+app.use("/api", rateLimit({ windowMs: 5 * 60 * 1000, max: apiRateLimit, perRoute: false, byEmail: false }));
+
 // Keep the raw bytes too: GitHub's webhook signature is computed over them.
+// 100 KB is plenty for any JSON this API takes (files go through multer, not here).
 app.use(
   express.json({
+    limit: "100kb",
     verify: (req, res, buf) => {
       req.rawBody = buf;
     },
@@ -110,6 +139,8 @@ app.use((err, req, res, next) => {
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: allowedOrigins },
+  // Clients never send big messages; refuse anything over 100 KB.
+  maxHttpBufferSize: 100 * 1024,
 });
 
 // Reject sockets that do not present a valid login token.

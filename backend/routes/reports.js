@@ -6,6 +6,7 @@ const prisma = require("../prisma/client");
 const { requireAuth } = require("../middleware/auth");
 const { canAccessTeam } = require("../services/access");
 const { isCountedEvidence } = require("../services/evidenceRules");
+const { csvSafe } = require("../services/inputRules");
 
 const router = express.Router();
 addIdChecks(router); // ":id"-style parameters must be whole numbers
@@ -53,7 +54,9 @@ router.get("/project/:projectId/csv", async (req, res) => {
       };
     });
 
-    const csv = stringify(rows, { header: true });
+    // csvSafe: a name or title starting with "=" must not run as a spreadsheet formula.
+    const safeRows = rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, csvSafe(v)])));
+    const csv = stringify(safeRows, { header: true });
     res.setHeader("Content-Type", "text/csv");
     res.setHeader("Content-Disposition", `attachment; filename="project-${project.id}-report.csv"`);
     res.send(csv);

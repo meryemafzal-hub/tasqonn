@@ -7,6 +7,7 @@ const prisma = require("../prisma/client");
 const { JWT_SECRET, requireAuth } = require("../middleware/auth");
 const { sendOtpEmail, sendAccountExistsEmail } = require("../utils/mailer");
 const { rateLimit } = require("../middleware/rateLimit");
+const { cleanText, isValidEmail, isValidPassword, PASSWORD_RULE, MAX_LENGTH } = require("../services/inputRules");
 
 const router = express.Router();
 
@@ -22,10 +23,20 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10 });
 const SIGNUP_CODE_SENT = "If this email can be used, a verification code has been sent to it";
 const RESET_CODE_SENT = "If an account exists for this email, a reset code has been sent to it";
 
-// Emails must be plain text (a JSON object here would become a Prisma filter).
+// Emails must be plain text (a JSON object here would become a Prisma filter) and one
+// real address: "a@x.com, b@y.com" would make the mailer send the code to both.
+// Anything else becomes "", which every route answers with "email is required".
 function cleanEmail(value) {
-  return typeof value === "string" ? value.trim() : "";
+  const email = typeof value === "string" ? value.trim() : "";
+  return isValidEmail(email) ? email : "";
 }
+
+// Compared against when the email has no account, so a wrong email takes as long to
+// refuse as a wrong password and the response time does not reveal who is registered.
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
+
+// Only HS256 is accepted, here and in middleware/auth.js.
+const JWT_ALGORITHM = "HS256";
 
 // crypto.randomInt is cryptographically secure (Math.random is predictable).
 function generateOtp() {
@@ -34,7 +45,7 @@ function generateOtp() {
 
 // Create a signed token that lasts 7 days.
 function signToken(user) {
-  return jwt.sign({ id: user.id, role: user.role }, JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign({ id: user.id, role: user.role }, JWT_SECRET, { expiresIn: "7d", algorithm: JWT_ALGORITHM });
 }
 
 // Strip the password before sending a user back to the client.
@@ -105,12 +116,15 @@ router.post("/send-otp", authLimiter, async (req, res) => {
 // POST /api/auth/signup
 router.post("/signup", authLimiter, async (req, res) => {
   try {
-    const { name, password, role, otp } = req.body;
+    const { password, role, otp } = req.body;
     const email = cleanEmail(req.body.email);
+    const name = cleanText(req.body.name, { field: "name", max: MAX_LENGTH.name, required: true });
 
-    if (!name || !email || !password || !otp) {
+    if (!req.body.name || !email || !password || !otp) {
       return res.status(400).json({ error: "name, email, password and otp are required" });
     }
+    if (name.error) return res.status(400).json({ error: name.error });
+    if (!isValidPassword(password)) return res.status(400).json({ error: PASSWORD_RULE });
 
     const otpRecord = await prisma.otpCode.findFirst({
       where: { email, code: String(otp), purpose: "SIGNUP" },
@@ -135,7 +149,7 @@ router.post("/signup", authLimiter, async (req, res) => {
 
     const hashed = await bcrypt.hash(password, 10);
     const user = await prisma.user.create({
-      data: { name, email, password: hashed, role: finalRole, isVerified: true },
+      data: { name: name.value, email, password: hashed, role: finalRole, isVerified: true },
     });
 
     await prisma.otpCode.deleteMany({ where: { email, purpose: "SIGNUP" } });
@@ -185,6 +199,7 @@ router.post("/reset-password", authLimiter, async (req, res) => {
     if (!email || !otp || !newPassword) {
       return res.status(400).json({ error: "email, otp and newPassword are required" });
     }
+    if (!isValidPassword(newPassword)) return res.status(400).json({ error: PASSWORD_RULE });
 
     const otpRecord = await prisma.otpCode.findFirst({
       where: { email, code: String(otp), purpose: "RESET_PASSWORD" },
@@ -219,17 +234,14 @@ router.post("/login", authLimiter, async (req, res) => {
     const { password, otp } = req.body;
     const email = cleanEmail(req.body.email);
 
-    if (!email || !password) {
+    if (!email || typeof password !== "string" || !password) {
       return res.status(400).json({ error: "email and password are required" });
     }
 
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user) {
-      return res.status(401).json({ error: "Invalid credentials" });
-    }
-
-    const ok = await bcrypt.compare(password, user.password);
-    if (!ok) {
+    // Always run bcrypt, even for an unknown email (see DUMMY_HASH).
+    const ok = await bcrypt.compare(password, user ? user.password : DUMMY_HASH);
+    if (!user || !ok) {
       return res.status(401).json({ error: "Invalid credentials" });
     }
 
@@ -266,7 +278,7 @@ router.post("/google", authLimiter, async (req, res) => {
       return res.status(503).json({ error: "Google sign-in is not configured" });
     }
     const { credential, otp } = req.body;
-    if (!credential) {
+    if (!credential || typeof credential !== "string") {
       return res.status(400).json({ error: "Google credential token is required" });
     }
 
@@ -287,7 +299,7 @@ router.post("/google", authLimiter, async (req, res) => {
       const randomPass = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
       user = await prisma.user.create({
         data: {
-          name: payload.name || payload.email.split("@")[0],
+          name: String(payload.name || payload.email.split("@")[0]).slice(0, MAX_LENGTH.name),
           email: payload.email,
           password: randomPass,
           role: "MEMBER",

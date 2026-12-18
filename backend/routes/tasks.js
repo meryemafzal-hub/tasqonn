@@ -15,6 +15,7 @@ const { flowTimes } = require("../services/flow");
 const { notifyReviewersOnReview } = require("../services/automation");
 const { checklistProgress } = require("../services/checklist");
 const { flattenLabels } = require("../services/labels");
+const { cleanText, cleanDate, MAX_LENGTH } = require("../services/inputRules");
 const {
   getTaskWithTeam,
   canAccessTeam,
@@ -125,11 +126,16 @@ router.get("/mine", async (req, res) => {
 // POST /api/tasks → create a task (supervisors of the project's team only).
 router.post("/", async (req, res) => {
   try {
-    const { title, description, priority, storyPoints, assignedToId, projectId, dueDate } = req.body;
+    const { priority, storyPoints, assignedToId, projectId } = req.body;
 
-    if (!title || !projectId) {
+    if (!req.body.title || !projectId) {
       return res.status(400).json({ error: "title and projectId are required" });
     }
+    const title = cleanText(req.body.title, { field: "title", max: MAX_LENGTH.title, required: true });
+    const description = cleanText(req.body.description, { field: "description", max: MAX_LENGTH.description });
+    const dueDate = cleanDate(req.body.dueDate, "dueDate");
+    const invalid = title.error || description.error || dueDate.error;
+    if (invalid) return res.status(400).json({ error: invalid });
     if (priority && !VALID_PRIORITIES.includes(priority)) {
       return res.status(400).json({ error: "Invalid priority" });
     }
@@ -148,14 +154,14 @@ router.post("/", async (req, res) => {
 
     const task = await prisma.task.create({
       data: {
-        title,
-        description: description || null,
+        title: title.value,
+        description: description.value,
         priority: priority || "MEDIUM",
         storyPoints: storyPoints ?? 1,
         assignedToId: assignedToId ? Number(assignedToId) : null,
         assignedAt: assignedToId ? new Date() : null,
         projectId: Number(projectId),
-        dueDate: dueDate ? new Date(dueDate) : null,
+        dueDate: dueDate.value,
       },
       include: { assignedTo: { select: { id: true, name: true } } },
     });
@@ -263,8 +269,16 @@ router.patch("/:id", async (req, res) => {
 
     // Build the update object from whitelisted fields only.
     const data = {};
-    if (sentKeys.includes("title")) data.title = req.body.title;
-    if (sentKeys.includes("description")) data.description = req.body.description;
+    if (sentKeys.includes("title")) {
+      const title = cleanText(req.body.title, { field: "title", max: MAX_LENGTH.title, required: true });
+      if (title.error) return res.status(400).json({ error: title.error });
+      data.title = title.value;
+    }
+    if (sentKeys.includes("description")) {
+      const description = cleanText(req.body.description, { field: "description", max: MAX_LENGTH.description });
+      if (description.error) return res.status(400).json({ error: description.error });
+      data.description = description.value;
+    }
     if (sentKeys.includes("status")) {
       if (!VALID_STATUSES.includes(req.body.status)) {
         return res.status(400).json({ error: "Invalid status" });
@@ -295,7 +309,9 @@ router.patch("/:id", async (req, res) => {
       if (data.assignedToId !== task.assignedToId) data.assignedAt = data.assignedToId ? new Date() : null;
     }
     if (sentKeys.includes("dueDate")) {
-      data.dueDate = req.body.dueDate ? new Date(req.body.dueDate) : null;
+      const dueDate = cleanDate(req.body.dueDate, "dueDate");
+      if (dueDate.error) return res.status(400).json({ error: dueDate.error });
+      data.dueDate = dueDate.value;
     }
 
     if (Object.keys(data).length === 0) {

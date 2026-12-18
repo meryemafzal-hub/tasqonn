@@ -10,6 +10,38 @@ const {
   getTaskWithTeam,
 } = require("../services/access");
 const { buildBurndown } = require("../services/burndown");
+const { cleanText, cleanDate, MAX_LENGTH } = require("../services/inputRules");
+
+const SPRINT_STATUSES = ["PLANNED", "ACTIVE", "COMPLETED"];
+
+// Check the sprint fields that were sent. Returns { data } or { error }.
+// With required: true (creating), name and both dates must be there.
+function checkSprintInput(body, { required }) {
+  const data = {};
+  if (required || body.name !== undefined) {
+    const name = cleanText(body.name, { field: "name", max: MAX_LENGTH.name, required: true });
+    if (name.error) return { error: name.error };
+    data.name = name.value;
+  }
+  if (body.goal !== undefined) {
+    const goal = cleanText(body.goal, { field: "goal", max: MAX_LENGTH.description });
+    if (goal.error) return { error: goal.error };
+    data.goal = goal.value;
+  }
+  for (const field of ["startDate", "endDate"]) {
+    if (required || body[field] !== undefined) {
+      const date = cleanDate(body[field], field);
+      if (date.error) return { error: date.error };
+      if (!date.value) return { error: `${field} is required` };
+      data[field] = date.value;
+    }
+  }
+  if (body.status !== undefined) {
+    if (!SPRINT_STATUSES.includes(body.status)) return { error: "status must be PLANNED, ACTIVE or COMPLETED" };
+    data.status = body.status;
+  }
+  return { data };
+}
 
 // Team that owns a sprint, or null if the sprint does not exist.
 async function getSprintTeamId(sprintId) {
@@ -60,10 +92,12 @@ router.get("/", async (req, res) => {
 // POST /api/sprints -> create a sprint
 router.post("/", async (req, res) => {
   try {
-    const { name, goal, projectId, startDate, endDate, status } = req.body;
-    if (!name || !projectId || !startDate || !endDate) {
+    const { projectId } = req.body;
+    if (!req.body.name || !projectId || !req.body.startDate || !req.body.endDate) {
       return res.status(400).json({ error: "name, projectId, startDate and endDate are required" });
     }
+    const checked = checkSprintInput(req.body, { required: true });
+    if (checked.error) return res.status(400).json({ error: checked.error });
     const teamId = await getProjectTeamId(Number(projectId));
     if (teamId === null) return res.status(404).json({ error: "Project not found" });
     if (!(await canSuperviseTeam(req.user, teamId))) {
@@ -71,12 +105,10 @@ router.post("/", async (req, res) => {
     }
     const sprint = await prisma.sprint.create({
       data: {
-        name,
-        goal: goal || null,
+        status: "PLANNED",
+        ...checked.data,
+        goal: checked.data.goal ?? null,
         projectId: Number(projectId),
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
-        status: ["PLANNED", "ACTIVE", "COMPLETED"].includes(status) ? status : "PLANNED",
       },
     });
     res.status(201).json(sprint);
@@ -89,7 +121,8 @@ router.post("/", async (req, res) => {
 // PATCH /api/sprints/:id -> update sprint status/details
 router.patch("/:id", async (req, res) => {
   try {
-    const { name, goal, status, startDate, endDate } = req.body;
+    const checked = checkSprintInput(req.body, { required: false });
+    if (checked.error) return res.status(400).json({ error: checked.error });
     const teamId = await getSprintTeamId(Number(req.params.id));
     if (teamId === null) return res.status(404).json({ error: "Sprint not found" });
     if (!(await canSuperviseTeam(req.user, teamId))) {
@@ -97,13 +130,7 @@ router.patch("/:id", async (req, res) => {
     }
     const updated = await prisma.sprint.update({
       where: { id: Number(req.params.id) },
-      data: {
-        ...(name !== undefined && { name }),
-        ...(goal !== undefined && { goal }),
-        ...(status !== undefined && { status }),
-        ...(startDate !== undefined && { startDate: new Date(startDate) }),
-        ...(endDate !== undefined && { endDate: new Date(endDate) }),
-      },
+      data: checked.data,
     });
     res.json(updated);
   } catch (err) {
@@ -113,12 +140,16 @@ router.patch("/:id", async (req, res) => {
   }
 });
 
-// PATCH /api/sprints/:id/assign-task -> assign or remove a task (sprintId null = backlog)
-router.patch("/:id/assign-task", async (req, res) => {
+// PATCH /api/sprints/:id/assign-task -> put a task in a sprint.
+// PATCH /api/sprints/backlog/assign-task -> take it out again (sprintId null = backlog).
+// "backlog" has its own route because ":id" only accepts numbers (see validateIds.js).
+router.patch("/backlog/assign-task", (req, res) => assignTaskToSprint(req, res, null));
+router.patch("/:id/assign-task", (req, res) => assignTaskToSprint(req, res, Number(req.params.id)));
+
+async function assignTaskToSprint(req, res, sprintId) {
   try {
     const { taskId } = req.body;
     if (!taskId) return res.status(400).json({ error: "taskId is required" });
-    const sprintId = req.params.id === "backlog" ? null : Number(req.params.id);
 
     // The task must be in a team the user supervises, and the sprint in that same team.
     const found = await getTaskWithTeam(Number(taskId));
@@ -141,7 +172,7 @@ router.patch("/:id/assign-task", async (req, res) => {
     console.error("assign task to sprint error:", err);
     res.status(500).json({ error: "Failed to assign task to sprint" });
   }
-});
+}
 
 // GET /api/sprints/:id/burndown -> ideal vs actual remaining story points by day
 router.get("/:id/burndown", async (req, res) => {

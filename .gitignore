@@ -6,3 +6,6 @@ dev.db
 dev.db-journal
 .next/
 .neon
+.DS_Store
+.env.*
+*.pem

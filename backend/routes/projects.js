@@ -6,6 +6,7 @@ const crypto = require("crypto");
 const { requireAuth } = require("../middleware/auth");
 const { canAccessTeam, canSuperviseTeam, accessibleTeamIds } = require("../services/access");
 const { AUTOMATION_RULES } = require("../services/automation");
+const { cleanText, cleanDate, MAX_LENGTH } = require("../services/inputRules");
 
 const router = express.Router();
 addIdChecks(router); // ":id"-style parameters must be whole numbers
@@ -51,10 +52,14 @@ router.get("/", async (req, res) => {
 // POST /api/projects → create a project inside a team.
 router.post("/", async (req, res) => {
   try {
-    const { name, description, teamId } = req.body;
-    if (!name || !teamId) {
+    const { teamId } = req.body;
+    if (!req.body.name || !teamId) {
       return res.status(400).json({ error: "name and teamId are required" });
     }
+    const name = cleanText(req.body.name, { field: "name", max: MAX_LENGTH.name, required: true });
+    const description = cleanText(req.body.description, { field: "description", max: MAX_LENGTH.description });
+    const invalid = name.error || description.error;
+    if (invalid) return res.status(400).json({ error: invalid });
 
     if (!(await canSuperviseTeam(req.user, Number(teamId)))) {
       return res.status(403).json({ error: "Only a supervisor of this team can create projects" });
@@ -62,8 +67,8 @@ router.post("/", async (req, res) => {
 
     const project = await prisma.project.create({
       data: {
-        name,
-        description: description || null,
+        name: name.value,
+        description: description.value,
         teamId: Number(teamId),
       },
       include: { _count: { select: { tasks: true } } },

@@ -1,6 +1,7 @@
 // Evidence upload + review routes. Uploads to Cloudinary (with SHA-256 duplicate detection).
 const express = require("express");
-const { addIdChecks } = require("../middleware/validateIds");
+const { addIdChecks, isValidId } = require("../middleware/validateIds");
+const { rateLimit } = require("../middleware/rateLimit");
 const multer = require("multer");
 const crypto = require("crypto");
 const path = require("path");
@@ -59,13 +60,17 @@ function uploadToCloudinary(buffer, originalname) {
 
 router.use(requireAuth);
 
+// Each upload is held in memory (up to 20 MB), so cap how often one IP can send them.
+const uploadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, byEmail: false });
+
 // POST /api/evidence -> add evidence to a task (assignee only).
 // fileType COMMIT_LINK: send { taskId, fileType, url }. Every other type: send a file.
-router.post("/", upload.single("file"), async (req, res) => {
+router.post("/", uploadLimiter, upload.single("file"), async (req, res) => {
   try {
     const { taskId, fileType, url } = req.body;
 
     if (!taskId) return res.status(400).json({ error: "taskId is required" });
+    if (!isValidId(taskId)) return res.status(400).json({ error: "taskId must be a positive whole number" });
 
     const finalType = VALID_TYPES.includes(fileType) ? fileType : "SCREENSHOT";
     const isLink = finalType === "COMMIT_LINK";
@@ -163,6 +168,9 @@ router.post("/", upload.single("file"), async (req, res) => {
 // GET /api/evidence?taskId=... -> evidence for a task (newest first).
 router.get("/", async (req, res) => {
   try {
+    if (req.query.taskId && !isValidId(req.query.taskId)) {
+      return res.status(400).json({ error: "taskId must be a positive whole number" });
+    }
     const taskId = req.query.taskId ? Number(req.query.taskId) : undefined;
     // One task: the user must belong to its team. No task: only evidence of the user's teams.
     const where = {};

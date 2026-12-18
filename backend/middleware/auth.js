@@ -15,7 +15,8 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) {
 async function userFromToken(token) {
   let payload;
   try {
-    payload = jwt.verify(token, JWT_SECRET);
+    // Only accept the algorithm we sign with, never one named inside the token.
+    payload = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
   } catch (err) {
     return null;
   }

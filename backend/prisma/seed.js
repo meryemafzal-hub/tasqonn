@@ -19,6 +19,11 @@ async function clean() {
 }
 
 async function main() {
+  // This script deletes every row and creates accounts with well-known passwords
+  // (admin@tasqon.com / admin123), so it must never touch a live database.
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEMO_SEED !== "yes") {
+    throw new Error("Refusing to seed: NODE_ENV is production. This would wipe the database and add demo logins.");
+  }
   console.log("Seeding TasqOn demo data…");
   await clean();
 

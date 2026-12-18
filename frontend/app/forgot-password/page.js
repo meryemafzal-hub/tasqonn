@@ -42,8 +42,8 @@ export default function ForgotPasswordPage() {
 
   async function handleResetPassword(e) {
     e.preventDefault();
-    if (!otp.trim() || newPassword.length < 6) {
-      setError("Enter the 6-digit OTP and a new password (min 6 characters).");
+    if (!otp.trim() || newPassword.length < 8) {
+      setError("Enter the 6-digit OTP and a new password (min 8 characters).");
       return;
     }
     setLoading(true);
