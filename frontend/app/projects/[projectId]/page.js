@@ -25,6 +25,7 @@ import TaskDetailDialog from "@/components/kanban/TaskDetailDialog";
 import SprintPanel from "@/components/kanban/SprintPanel";
 import IntegrityPanel from "@/components/kanban/IntegrityPanel";
 import FlowPanel from "@/components/kanban/FlowPanel";
+import CalendarPanel from "@/components/kanban/CalendarPanel";
 import { Download } from "lucide-react";
 
 const STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
@@ -253,6 +254,13 @@ export default function ProjectBoardPage({ params }) {
           </Button>
           <Button
             size="sm"
+            variant={activeTab === "calendar" ? "default" : "ghost"}
+            onClick={() => setActiveTab("calendar")}
+          >
+            Calendar
+          </Button>
+          <Button
+            size="sm"
             variant={activeTab === "sprints" ? "default" : "ghost"}
             onClick={() => setActiveTab("sprints")}
           >
@@ -279,6 +287,8 @@ export default function ProjectBoardPage({ params }) {
 
       {activeTab === "integrity" && isTeamSupervisor ? (
         <IntegrityPanel project={project} onProjectChanged={fetchAll} />
+      ) : activeTab === "calendar" ? (
+        <CalendarPanel tasks={tasks} onTaskClick={(task) => setSelectedTask(task)} />
       ) : activeTab === "flow" ? (
         <FlowPanel projectId={project.id} onTaskClick={(task) => setSelectedTask(task)} />
       ) : activeTab === "sprints" ? (
