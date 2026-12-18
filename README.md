@@ -111,11 +111,22 @@ A full click-by-click walkthrough for the defense is in **[docs/DEMO_SCRIPT.md](
 - Hash-chained audit log (`GET /api/audit/verify`, ADMIN only)
 - Slow checks run in a background job queue, so uploads stay fast
 
+**Flow, time and automation**
+- Status history: every column change is stored (`TaskStatusChange`), shown in the task dialog with who or what moved it (a person, GitHub or a rule)
+- *Flow* tab: average lead time (created → Done), cycle time (work started → Done), average time per column, the tasks waiting longest, and a cumulative flow diagram from daily snapshots (`StatusSnapshot`). Tasks created before history existed are left out rather than guessed
+- `SPEED_ANOMALY` also fires when a task with a full history spent under 5 minutes In Progress with almost no hours logged
+- *My Tasks* page: everything assigned to you across all your teams, grouped by due date
+- *Calendar* tab: read-only month view of the board by due date
+- Start/stop timer on a task: stopping it logs the measured time (`source: "TIMER"`); under a minute is not logged, over 16h is refused as forgotten. `DAILY_HOURS_LIMIT` and `UNSUPPORTED_HOURS` say how many hours were timed vs typed in
+- GitHub: opening a pull request for `TASK-<id>` moves the task to In Review. A merge never moves a task to Done
+- Fixed automation rules, switchable per project in *Risk & Integrity*: approved evidence on an In Review task → Done; rejected evidence (none left) → back to In Progress; timer started on To Do → In Progress; moved to In Review → supervisors notified
+
 **Connecting GitHub**
 1. A supervisor opens a project, then *Risk & Integrity*, enters `owner/repo` and saves. A webhook secret is shown once.
 2. In the GitHub repo: Settings, Webhooks, payload URL `https://<backend>/api/github/webhook/<projectId>`, content type `application/json`, the secret, events *Pull requests* and *Check suites*.
 3. Each member saves their GitHub username on the dashboard.
 4. Put `TASK-<id>` in the PR title or branch name to link it to a task.
+5. Opening (or marking ready) a linked PR moves the task to In Review. Moving it to Done still needs evidence and a person.
 
 ---
 
